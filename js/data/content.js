@@ -160,6 +160,9 @@ const ITEMS = {
     emoji: LIVRE_ICONE,
     description: "A bundle recovered from the abandoned woodland cabin: Foundry, Tannery and Forge plans, with recipes for Metal Ingots, Leather, Paired Daggers and Leather Protection. Study the whole bundle with Bernardo, then build the workshops at Camp. Recovered metal and hides can be gathered without fighting; no finished equipment comes with these plans.",
     unlocksLabel: "Foundry, Tannery and Forge plans; Metal Ingots, Leather, Paired Daggers and Leather Protection recipes",
+    rewardNotification: "Starter Workshop Plans obtained! Study the bundle with Bernardo in your Bag.",
+    rewardLog: "Starter Workshop Plans added to your Bag. No finished equipment received.",
+    rewardNoticeOnce: true,
     studyDuration: 3600000,
     learningMode: "timer-only",
     actions: [{ id: "study", label: "Study (1h)" }]
@@ -172,6 +175,8 @@ const ITEMS = {
     description:  "A battered compass recovered from the Gas Station. Its needle points beyond the neighbourhood, toward somewhere none of us have explored yet.",
     produce:      "Found in the Gas Station after sneaking through the back entrance.",
     usage:        "Useful for navigating through the woods and finding the way to the wider world.",
+    rewardNotification: "Compass obtained! A path beyond the neighbourhood may be opening.",
+    rewardNoticeOnce: true,
     actions:      []
   },
   schoolGuide: {
@@ -274,6 +279,11 @@ const ITEMS = {
     ]
   }
 };
+
+// Ticket #365: an exploration reward id resolves to a resource, an ITEMS entry
+// or one of these unlock markers. A marker grants nothing itself: its unlock is
+// derived from the completed campaign (worldMapDebloquee in jeu.js).
+const UNLOCK_REWARD_IDS = Object.freeze(["worldMap"]);
 
 const INTERFACE_ICON_PATHS = Object.freeze({
   builder: "img/interface/builder.png",
@@ -518,6 +528,7 @@ const CAT_FACES_ALEATOIRES = Object.freeze(LIVE_RANDOM_CAT_FACES);
     LIVRE_ICONE: LIVRE_ICONE,
     RESOURCE_INFO: RESOURCE_INFO,
     ITEMS: ITEMS,
+    UNLOCK_REWARD_IDS: UNLOCK_REWARD_IDS,
     METIERS: METIERS,
     ZONES_CARTE: ZONES_CARTE,
     REGIONS: REGIONS,

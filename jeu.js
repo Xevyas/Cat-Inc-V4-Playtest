@@ -15,6 +15,7 @@ const gameContentData = globalThis.CatInc.data.content;
 const LIVRE_ICONE = gameContentData.LIVRE_ICONE;
 const RESOURCE_INFO = gameContentData.RESOURCE_INFO;
 const ITEMS = gameContentData.ITEMS;
+const UNLOCK_REWARD_IDS = gameContentData.UNLOCK_REWARD_IDS;
 const METIERS = gameContentData.METIERS;
 const interfaceIconHtml = gameContentData.interfaceIconHtml;
 const ZONES_CARTE = explorationData.regions.startingNeighbourhood.zones;
@@ -35,12 +36,20 @@ function idRegionExplorationCourante() {
   return explorationDevRegionId || (regionExplorationAccessible(etat.regionCourante) ? etat.regionCourante : "startingNeighbourhood");
 }
 
+// Ticket #366: a region's catalogue `unlock` declares its access; the one
+// region without it is the starting region. The World Map opens with the first
+// unlocked region beyond it.
+function unlockRegionSatisfait(unlock) {
+  return etat.itemsAcquis.includes(unlock.requiredItem) && etat.campaignsCompletees.includes(unlock.requiredCampaign);
+}
+
 function worldMapDebloquee() {
-  return etat.itemsAcquis.includes("compass") && etat.campaignsCompletees.includes("navigateThroughWoods");
+  return Object.values(REGIONS).some(function(region) { return region.unlock && unlockRegionSatisfait(region.unlock); });
 }
 
 function regionExplorationAccessible(regionId) {
-  return regionId === "startingNeighbourhood" || (regionId === "woodlandEntrance" && worldMapDebloquee());
+  const region = Object.prototype.hasOwnProperty.call(REGIONS, regionId) ? REGIONS[regionId] : null;
+  return Boolean(region && (!region.unlock || unlockRegionSatisfait(region.unlock)));
 }
 
 function zonesRegion() {
@@ -966,9 +975,13 @@ function viderProgressionRecette(slot) {
   slot.birdCardboardPieces = 0;
 }
 
+// A Cat whose Fighter training waits for validation stays reserved: a Fighter
+// only fights (#401), so it takes no ordinary role in the meantime.
 function kittyIsInTraining(kittyIdx) {
+  const pending = etat.formationTermineeEnAttente;
   return !!((etat.formationEnCours && etat.formationEnCours.kittyIndex === kittyIdx)
-    || (etat.formationIngenieurEnCours && etat.formationIngenieurEnCours.kittyIndex === kittyIdx));
+    || (etat.formationIngenieurEnCours && etat.formationIngenieurEnCours.kittyIndex === kittyIdx)
+    || (pending && pending.kittyIndex === kittyIdx && METIERS[pending.metier] && METIERS[pending.metier].combat));
 }
 
 function kittyIsLearningPerk(kittyIdx) {
@@ -982,11 +995,18 @@ function kittyIsCombatTraining(kittyIdx) {
 function kittyIsInCombat(kittyIdx) { return CatInc.combat.occupies(etat, kittyIdx); }
 
 function plafondEntrainementCombat() { return CatInc.combat.trainingCap(etat); }
-function nomExerciceCombat() { return CatInc.combat.learned(etat) ? "Advanced dummy exercise" : "Beginner dummy exercise"; }
+function nomExerciceCombat() {
+  return plafondEntrainementCombat() > CONFIG.combatTraining.beginnerMaxLevel ? "Advanced dummy exercise" : "Beginner dummy exercise";
+}
 
-function affrontementArbreDisponible() {
+// Encounter catalogue: CONFIG.combat.encounters, read through js/core/combat.js.
+function rencontresCombatZone(zoneId) {
+  return CatInc.combat.encounterIds().filter(function(id) { return CatInc.combat.encounter(id).zoneId === zoneId; });
+}
+
+function rencontreCombatDisponible(encounterId) {
   return worldMapDebloquee() && explorationCampFonctionnelle()
-    && zoneEstExploree(CONFIG.hollowTreeCombat.zoneId, true);
+    && zoneEstExploree(CatInc.combat.encounter(encounterId).zoneId, true);
 }
 
 function equipeAffrontementDisponible() {
@@ -997,92 +1017,111 @@ function equipeAffrontementDisponible() {
   }, []);
 }
 
-function lancerAffrontementArbre() {
+function lancerRencontreCombat(encounterId) {
   if (rattraperApresSuspensionAfk() || sauvegardeVerrouillee || redemarrageMajeurRequis || afkReloadProgramme) return false;
-  if (!affrontementArbreDisponible() || etat.hollowTreeEncounter || CatInc.combat.learned(etat)) return false;
+  if (!CatInc.combat.encounter(encounterId) || !rencontreCombatDisponible(encounterId)
+      || CatInc.combat.attempt(etat, encounterId) || CatInc.combat.cleared(etat, encounterId)) return false;
   const team = equipeAffrontementDisponible();
   if (!team.length) return false;
-  etat.hollowTreeEncounter = { elapsed: 0, enemyStats: CatInc.combat.enemyStats(),
-    fighters: team.map(function(ki) { return CatInc.combat.snapshot(etat, ki); }) };
+  CatInc.combat.begin(etat, encounterId, team);
   exploTabDirty = true;
   sauvegarder(); rendu();
-  ouvrirVueAffrontementArbre();
+  ouvrirVueRencontreCombat(encounterId);
   return true;
 }
 
-function avancerAffrontementArbre(dt) {
-  if (CatInc.combat.advance(etat, dt)) {
+// Convalescence (#401) is shorter in a better house: its Resident Level
+// Bonus divides the rest, 1 without a house (js/core/combat.js).
+function facteurMaisonConvalescence(kittyIndex) {
+  return residentLevelBonusMultiplierForKitty(etat.kittiesData[kittyIndex]);
+}
+
+function kittyEnConvalescence(kittyIndex) {
+  return CatInc.combat.resting(etat, kittyIndex) > 0;
+}
+
+function avancerRencontresCombat(dt) {
+  if (CatInc.combat.advance(etat, dt, facteurMaisonConvalescence)) {
     exploTabDirty = true;
   }
 }
 
-function abandonnerAffrontementArbre() {
+// The open view's encounter, or null.
+let rencontreCombatVue = null;
+
+function abandonnerRencontreCombat(encounterId) {
+  const id = encounterId || rencontreCombatVue;
   if (rattraperApresSuspensionAfk() || sauvegardeVerrouillee || redemarrageMajeurRequis || afkReloadProgramme) return false;
-  if (CatInc.combat.result(etat.hollowTreeEncounter)?.outcome !== "running") return false;
-  etat.hollowTreeEncounter.abandoned = true;
+  if (!id || !CatInc.combat.abandon(etat, id, facteurMaisonConvalescence)) return false;
   exploTabDirty = true;
   sauvegarder();
-  actualiserVueAffrontementArbre(); rendu();
+  actualiserVueRencontreCombat(); rendu();
   return true;
 }
 
-function validerAffrontementArbre() {
+function validerRencontreCombat(encounterId) {
+  const id = encounterId || rencontreCombatVue;
   if (rattraperApresSuspensionAfk() || sauvegardeVerrouillee || redemarrageMajeurRequis || afkReloadProgramme) return false;
-  const victory = CatInc.combat.result(etat.hollowTreeEncounter)?.outcome === "won";
-  if (!CatInc.combat.claim(etat)) return false;
-  if (victory) ajouterLog("unlock", "Hollow Tree cleared: Reinforced Daggers recipe, dummy exercise to Combat Lv 10.");
+  if (!id) return false;
+  const victory = CatInc.combat.result(CatInc.combat.attempt(etat, id))?.outcome === "won";
+  if (!CatInc.combat.claim(etat, id)) return false;
+  if (victory) ajouterLog("unlock", CatInc.combat.encounter(id).clearedLog);
   inventaireDirty = true; exploTabDirty = true; jcDirty = true;
-  fermerVueAffrontementArbre(); sauvegarder(); rendu();
+  if (rencontreCombatVue === id) fermerVueRencontreCombat();
+  sauvegarder(); rendu();
   return true;
 }
 
-function renduAffrontementArbre() {
-  const panel = domParId("hollow-tree-combat");
-  panel.hidden = carteZoneSelectionnee !== CONFIG.hollowTreeCombat.zoneId || !affrontementArbreDisponible();
-  if (panel.hidden) return;
-  const resolved = CatInc.combat.result(etat.hollowTreeEncounter);
-  let html = '<h3 class="explo-nom">Encounter</h3>';
-  if (CatInc.combat.learned(etat)) {
-    html += '<p class="explo-description">Cleared.</p>';
-  } else if (resolved) {
-    html += '<p class="explo-description">' + libelleResultatAffrontement(resolved.outcome) + '</p>'
-      + '<button type="button" class="btn-lancer-explo" onclick="ouvrirVueAffrontementArbre()">'
-      + (resolved.outcome === "running" ? 'Watch combat' : 'View result') + '</button>';
-  } else {
-    const danger = dangerAffrontementArbre();
-    if (danger) html = '<h3 class="explo-nom">Encounter <span class="hollow-tree-danger" data-danger="'
-      + danger.level + '">' + danger.label + '</span></h3>';
-    html += '<p class="explo-description">Recommended: Combat Level 5 · Paired Daggers · Leather Protection.</p>';
-    const roster = etat.kittiesData.map(function(k, ki) { return {kitty:k, kittyIndex:ki}; }).filter(function(e) { return METIERS[e.kitty.metier]?.combat; });
-    html += roster.length ? roster.map(function(entry) {
-      const raison = raisonIndisponibiliteCombattant(entry.kittyIndex);
-      return htmlLigneAffectationKitty({ kitty:entry.kitty, iconHtml:kittyIconHtml(entry.kitty), className:"hollow-tree-fighter",
-        secondaryText:"Combat Level " + entry.kitty.combatProgress.level,
-        contextText:raison || "", disabled:!!raison });
-    }).join("") : '<p class="explo-description">Meet Bramble, then train a Fighter at the Job Center.</p>';
-    html += '<button type="button" class="btn-lancer-explo"' + (equipeAffrontementDisponible().length ? '' : ' disabled')
-      + ' onclick="lancerAffrontementArbre()">Start encounter</button>';
-  }
-  panel.innerHTML = html;
+function texteRecommandationRencontre(encounter) {
+  return ["Combat Level " + encounter.recommendedLevel].concat((encounter.recommendedEquipment || []).map(function(id) {
+    return CatInc.equipment.definition(id)?.name || id;
+  })).join(" · ");
 }
 
-// Preview only: replay the deterministic encounter for the team that would
-// leave now. Nothing is saved, reserved or started.
-function dangerAffrontementArbre() {
-  const team = equipeAffrontementDisponible();
-  if (!team.length) return null;
-  const preview = CatInc.combat.result({ elapsed: 3600, enemyStats: CatInc.combat.enemyStats(),
-    fighters: team.map(function(ki) { return CatInc.combat.snapshot(etat, ki); }) });
-  if (preview.outcome !== "won") return { level: "dangerous", label: "Dangerous" };
-  const hp = preview.fighters.reduce(function(sum, f) { return sum + f.hp; }, 0);
-  const maxHp = preview.fighters.reduce(function(sum, f) { return sum + f.maxHp; }, 0);
-  return hp / maxHp >= .5 ? { level: "easy", label: "Easy" } : { level: "close", label: "Close fight" };
+function renduRencontresCombat() {
+  const panel = domParId("combat-encounters");
+  const ids = rencontresCombatZone(carteZoneSelectionnee).filter(rencontreCombatDisponible);
+  panel.hidden = !ids.length;
+  if (panel.hidden) return;
+  panel.setAttribute("aria-label", CatInc.combat.encounter(ids[0]).name);
+  panel.innerHTML = ids.map(function(id) {
+    const encounter = CatInc.combat.encounter(id);
+    const resolved = CatInc.combat.result(CatInc.combat.attempt(etat, id));
+    let html = '<h3 class="explo-nom">Encounter</h3>';
+    if (CatInc.combat.cleared(etat, id)) {
+      html += '<p class="explo-description">Cleared.</p>';
+    } else if (resolved) {
+      html += '<p class="explo-description">' + libelleResultatAffrontement(resolved.outcome) + '</p>'
+        + '<button type="button" class="btn-lancer-explo" onclick="ouvrirVueRencontreCombat(\'' + id + '\')">'
+        + (resolved.outcome === "running" ? 'Watch combat' : 'View result') + '</button>';
+    } else {
+      const danger = dangerRencontreCombat(id);
+      if (danger) html = '<h3 class="explo-nom">Encounter <span class="combat-encounter-danger" data-danger="'
+        + danger.level + '">' + danger.label + '</span></h3>';
+      html += '<p class="explo-description">Recommended: ' + texteRecommandationRencontre(encounter) + '.</p>';
+      const roster = etat.kittiesData.map(function(k, ki) { return {kitty:k, kittyIndex:ki}; }).filter(function(e) { return METIERS[e.kitty.metier]?.combat; });
+      html += roster.length ? roster.map(function(entry) {
+        const raison = raisonIndisponibiliteCombattant(entry.kittyIndex);
+        return htmlLigneAffectationKitty({ kitty:entry.kitty, iconHtml:kittyIconHtml(entry.kitty), className:"combat-encounter-fighter",
+          secondaryText:"Combat Level " + entry.kitty.combatProgress.level,
+          contextText:raison || "", disabled:!!raison });
+      }).join("") : '<p class="explo-description">Meet Bramble, then train a Fighter at the Job Center.</p>';
+      html += '<button type="button" class="btn-lancer-explo"' + (equipeAffrontementDisponible().length ? '' : ' disabled')
+        + ' onclick="lancerRencontreCombat(\'' + id + '\')">Start encounter</button>';
+    }
+    return '<div class="combat-encounter" data-encounter-id="' + id + '">' + html + '</div>';
+  }).join("");
+}
+
+// Preview only (js/core/combat.js): nothing is saved, reserved or started.
+function dangerRencontreCombat(encounterId) {
+  return CatInc.combat.danger(etat, encounterId, equipeAffrontementDisponible());
 }
 
 // The arena backdrop is the encounter zone's own cells cropped from the
 // accepted region artwork; no separate scene asset exists.
-function decorAffrontementArbre() {
-  const zoneId = CONFIG.hollowTreeCombat.zoneId;
+function decorRencontreCombat(encounterId) {
+  const zoneId = CatInc.combat.encounter(encounterId).zoneId;
   const region = Object.values(REGIONS).find(function(r) { return r.zones[zoneId]; });
   const cells = region && region.mapImg && region.zones[zoneId].occupiedCells;
   if (!cells || !cells.length) return null;
@@ -1100,10 +1139,14 @@ function libelleResultatAffrontement(outcome) {
   return {running:"Combat in progress", won:"Victory", lost:"Defeat", abandoned:"Retreated"}[outcome];
 }
 
-function ouvrirVueAffrontementArbre() {
-  const attempt = etat.hollowTreeEncounter;
-  if (!attempt || !ouvrirSessionMiniJeu("hollow-tree")) return false;
-  hollowTreeVisualEvent = null;
+function ouvrirVueRencontreCombat(encounterId) {
+  const attempt = CatInc.combat.attempt(etat, encounterId);
+  if (!attempt) return false;
+  if (rencontreCombatVue && rencontreCombatVue !== encounterId) fermerVueRencontreCombat();
+  if (!ouvrirSessionMiniJeu("combat")) return false;
+  rencontreCombatVue = encounterId;
+  combatVisualEvent = null;
+  const encounter = CatInc.combat.encounter(encounterId);
   const htmlPortrait = function(id, name, image) {
     const label = echapperAttributHtml(name);
     const bar = function(kind, accessibleName, textClass, trail) {
@@ -1120,34 +1163,36 @@ function ouvrirVueAffrontementArbre() {
   };
   const teamHtml = attempt.fighters.map(function(f) { const k=etat.kittiesData[f.kittyIndex];
     return htmlPortrait(f.kittyIndex,k.nom,kittyIconHtml(k)); }).join("");
-  const enemy = CONFIG.hollowTreeCombat.enemy;
-  const arena = domParId("hollow-tree-arena"), decor = decorAffrontementArbre();
-  ecrireAttributDynamique(arena,"data-density",attempt.fighters.length > 6 ? "crowded" : "normal");
+  const enemiesHtml = attempt.enemies.map(function(e, index) { const def = CatInc.combat.enemy(e.enemyId);
+    return htmlPortrait("enemy-" + index,def.name,'<img src="' + def.portraitPath + '" alt="">'); }).join("");
+  const arena = domParId("combat-arena"), decor = decorRencontreCombat(encounterId);
+  ecrireTexte(domParId("combat-title"), encounter.name);
+  ecrireAttributDynamique(arena,"data-density",Math.max(attempt.fighters.length, attempt.enemies.length) > 6 ? "crowded" : "normal");
   ecrireVariableStyle(arena,"--encounter-scene-image",decor ? decor.image : "none");
   ecrireVariableStyle(arena,"--encounter-scene-size",decor ? decor.size : "cover");
   ecrireVariableStyle(arena,"--encounter-scene-position",decor ? decor.position : "center");
-  arena.innerHTML = '<div class="encounter-team encounter-enemies" role="group" aria-label="Enemies">'
-    + htmlPortrait("enemy",enemy.name,'<img src="' + enemy.portraitPath + '" alt="">') + '</div>'
+  arena.innerHTML = '<div class="encounter-team encounter-enemies" role="group" aria-label="Enemies">' + enemiesHtml + '</div>'
     + '<div class="encounter-team encounter-allies" role="group" aria-label="Allies">' + teamHtml + '</div>';
   // Project the current state while the dialog is still hidden: the fresh bars
   // then appear at their real values instead of transitioning up from empty.
-  actualiserVueAffrontementArbre();
-  ouvrirDialogueModal("hollow-tree-dialog", {dismissible:true, fermer:fermerVueAffrontementArbre,
-    focusSelector:"#hollow-tree-close", returnFocusSelector:"#hollow-tree-combat .btn-lancer-explo"});
-  ecrireAttributDynamique(domParId("hollow-tree-bernardo"), "src", CAT_FACES.bernardo);
-  ecrireTexte(domParId("hollow-tree-advice-copy"), CAMP_QUICK_DIALOGUES.hollowTreeDefeat);
-  demarrerAnimationMiniJeu("hollow-tree", function() { actualiserVueAffrontementArbre(); return true; });
+  actualiserVueRencontreCombat();
+  ouvrirDialogueModal("combat-dialog", {dismissible:true, fermer:fermerVueRencontreCombat,
+    focusSelector:"#combat-close", returnFocusSelector:'#combat-encounters [data-encounter-id="' + encounterId + '"] .btn-lancer-explo'});
+  ecrireAttributDynamique(domParId("combat-bernardo"), "src", CAT_FACES.bernardo);
+  ecrireTexte(domParId("combat-advice-copy"), CAMP_QUICK_DIALOGUES[encounter.defeatAdviceId] || "");
+  demarrerAnimationMiniJeu("combat", function() { actualiserVueRencontreCombat(); return true; });
   return true;
 }
 
-function fermerVueAffrontementArbre() {
-  fermerDialogueModal("hollow-tree-dialog"); fermerSessionMiniJeu("hollow-tree");
+function fermerVueRencontreCombat() {
+  fermerDialogueModal("combat-dialog"); fermerSessionMiniJeu("combat");
+  rencontreCombatVue = null;
 }
 
 // Last displayed hit instant. The first projection after opening only records
 // it, so reopening a view never replays an old hit.
-let hollowTreeVisualEvent = null;
-const HOLLOW_TREE_HIT_FEEDBACK_MS = 550;
+let combatVisualEvent = null;
+const COMBAT_HIT_FEEDBACK_MS = 550;
 
 function afficherDegatsAffrontement(portrait, event) {
   portrait.querySelectorAll(".encounter-float").forEach(function(old) { old.remove(); });
@@ -1159,27 +1204,28 @@ function afficherDegatsAffrontement(portrait, event) {
   portrait.appendChild(float);
 }
 
-function actualiserVueAffrontementArbre() {
-  if (!miniJeuRuntimeActif("hollow-tree")) return;
-  const attempt = etat.hollowTreeEncounter, resolved = CatInc.combat.result(attempt);
+function actualiserVueRencontreCombat() {
+  if (!miniJeuRuntimeActif("combat") || !rencontreCombatVue) return;
+  const encounter = CatInc.combat.encounter(rencontreCombatVue);
+  const attempt = CatInc.combat.attempt(etat, rencontreCombatVue), resolved = CatInc.combat.result(attempt);
   if (!resolved) return;
   const eventKey = resolved.last ? JSON.stringify(resolved.events) : "";
-  const newEvent = !!hollowTreeVisualEvent && hollowTreeVisualEvent.key !== eventKey;
-  if (!hollowTreeVisualEvent || newEvent) {
-    hollowTreeVisualEvent = {key:eventKey, at:newEvent ? performance.now() : -Infinity};
+  const newEvent = !!combatVisualEvent && combatVisualEvent.key !== eventKey;
+  if (!combatVisualEvent || newEvent) {
+    combatVisualEvent = {key:eventKey, at:newEvent ? performance.now() : -Infinity};
   }
-  const recent = performance.now() - hollowTreeVisualEvent.at < HOLLOW_TREE_HIT_FEEDBACK_MS;
+  const recent = performance.now() - combatVisualEvent.at < COMBAT_HIT_FEEDBACK_MS;
   const events = recent ? resolved.events : [];
   // Display-only interpolation between 100 ms simulation ticks so the attack
   // bars fill continuously. Text, ARIA values and outcomes keep the simulated time.
   const interpolation = resolved.outcome === "running"
     ? Math.min(TICK_DT, Math.max(0, (Date.now() - tempsComptabiliseJusquaTs) / 1000)) * vitesse : 0;
-  ecrireTexte(domParId("hollow-tree-status"),libelleResultatAffrontement(resolved.outcome));
-  ecrirePropriete(domParId("hollow-tree-status"),"hidden",resolved.outcome === "running");
-  ecrireAttributDynamique(domParId("hollow-tree-status"),"data-outcome",resolved.outcome);
-  ecrirePropriete(domParId("hollow-tree-defeat-advice"),"hidden",resolved.outcome !== "lost");
-  resolved.fighters.concat([Object.assign({kittyIndex:"enemy"},resolved.enemy)]).forEach(function(f) {
-    const el = document.querySelector('[data-encounter-combatant="' + f.kittyIndex + '"]');
+  ecrireTexte(domParId("combat-status"),libelleResultatAffrontement(resolved.outcome));
+  ecrirePropriete(domParId("combat-status"),"hidden",resolved.outcome === "running");
+  ecrireAttributDynamique(domParId("combat-status"),"data-outcome",resolved.outcome);
+  ecrirePropriete(domParId("combat-defeat-advice"),"hidden",resolved.outcome !== "lost" || !CAMP_QUICK_DIALOGUES[encounter.defeatAdviceId]);
+  resolved.fighters.concat(resolved.enemies).forEach(function(f) {
+    const el = document.querySelector('[data-encounter-combatant="' + f.id + '"]');
     if (!el) return;
     const hp = el.querySelector(".encounter-hp");
     ecrireAttributDynamique(hp,"aria-valuemax",f.maxHp);
@@ -1199,19 +1245,19 @@ function actualiserVueAffrontementArbre() {
     ecrireAttributDynamique(attack,"aria-valuetext",tenths.toFixed(1) + " of " + f.attackSeconds + " seconds");
     ecrireVariableStyle(attack,"--encounter-fill",String(shownCharge / f.attackSeconds));
     ecrireTexte(el.querySelector(".encounter-attack-time"),tenths.toFixed(1) + " / " + f.attackSeconds + " s");
-    const attacking = events.find(function(e) { return e.source === f.kittyIndex; });
-    const hit = events.filter(function(e) { return e.target === f.kittyIndex; }).pop();
+    const attacking = events.find(function(e) { return e.source === f.id; });
+    const hit = events.filter(function(e) { return e.target === f.id; }).pop();
     el.classList.toggle("is-attacking",!!attacking);
     el.classList.toggle("is-hit",!!hit);
     el.classList.toggle("is-defeated",f.hp === 0);
     if (newEvent && hit) afficherDegatsAffrontement(el.querySelector(".encounter-portrait"), hit);
     ecrireTexte(el.querySelector(".encounter-skill"),attacking && attacking.power ? "Power Strike" : "");
   });
-  ecrirePropriete(domParId("hollow-tree-retreat"),"hidden",resolved.outcome !== "running");
-  ecrirePropriete(domParId("hollow-tree-claim"),"hidden",resolved.outcome === "running");
-  ecrireTexte(domParId("hollow-tree-claim"),resolved.outcome === "won" ? "Collect rewards" : "Continue");
-  ecrirePropriete(domParId("hollow-tree-rewards"),"hidden",resolved.outcome !== "won");
-  ecrireTexte(domParId("hollow-tree-rewards"),ITEMS.hollowTreeLessons.unlocksLabel);
+  ecrirePropriete(domParId("combat-retreat"),"hidden",resolved.outcome !== "running");
+  ecrirePropriete(domParId("combat-claim"),"hidden",resolved.outcome === "running");
+  ecrireTexte(domParId("combat-claim"),resolved.outcome === "won" ? "Collect rewards" : "Continue");
+  ecrirePropriete(domParId("combat-rewards"),"hidden",resolved.outcome !== "won");
+  ecrireTexte(domParId("combat-rewards"),ITEMS[encounter.rewardId]?.unlocksLabel || "");
 }
 
 let combatTrainingKittySelectionne = null;
@@ -1220,7 +1266,7 @@ let combatSelectionModal = null;
 function raisonIndisponibiliteCombattant(kittyIndex, options) {
   const kitty = etat.kittiesData[kittyIndex];
   if (!Number.isInteger(kittyIndex) || !kitty || !METIERS[kitty.metier]?.combat) return "Combat Cats only.";
-  if (!kittyEligiblePourAffectationOrdinaire(kittyIndex) || kittyIsUnavailableForNewAssignment(kittyIndex)) return kittyAllocationLabel(kittyIndex).text;
+  if (kittyIsUnavailableForNewAssignment(kittyIndex) || kittyEnConvalescence(kittyIndex)) return kittyAllocationLabel(kittyIndex).text;
   return options && options.unavailableReason ? options.unavailableReason(kittyIndex) : "";
 }
 
@@ -1324,7 +1370,7 @@ function lancerEntrainementCombat(kittyIndex) {
   // before assigning a Cat; the AFK summary then leaves a normal retry path.
   if (rattraperApresSuspensionAfk() || sauvegardeVerrouillee || redemarrageMajeurRequis || afkReloadProgramme) return false;
   if (!entrainementCombatDisponible() || etat.combatTraining || !fighterEligibleExercice(kittyIndex)
-      || kittyIsUnavailableForNewAssignment(kittyIndex)) return false;
+      || kittyIsUnavailableForNewAssignment(kittyIndex) || kittyEnConvalescence(kittyIndex)) return false;
   etat.combatTraining = { kittyIndex: kittyIndex };
   exploTabDirty = true;
   sauvegarder();
@@ -1395,7 +1441,7 @@ function equipementFighterHtml(kittyIndex) {
       const item = CatInc.equipment.definition(held);
       const label = slot === "weapon" ? "Weapon" : "Protection";
       const choices = Object.entries(CatInc.equipment.definitions()).filter(function(entry) {
-        return entry[1].slot === slot && (entry[0] !== "reinforcedDaggers" || CatInc.combat.learned(etat)
+        return entry[1].slot === slot && (entry[0] !== "reinforcedDaggers" || CatInc.combat.cleared(etat, "hollowTree")
           || CatInc.equipment.stock(etat,entry[0]) > 0 || entry[0] === held);
       });
       return '<section class="detail-job-bonus fighter-equipment-slot" data-equipment-slot="' + slot + '"><h4>' + label + '</h4>'
@@ -1455,7 +1501,8 @@ function renduEntrainementCombat() {
     if (kittyIsCombatTraining(fighterIndex)) {
       html += '<button type="button" class="btn-lancer-explo" onclick="arreterEntrainementCombat()">Stop exercise</button>';
     } else {
-      const available = fighterEligibleExercice(fighterIndex) && !kittyIsUnavailableForNewAssignment(fighterIndex);
+      const available = fighterEligibleExercice(fighterIndex) && !kittyIsUnavailableForNewAssignment(fighterIndex)
+        && !kittyEnConvalescence(fighterIndex);
       html += '<button type="button" class="btn-lancer-explo"' + (available ? '' : ' disabled')
         + ' onclick="lancerEntrainementCombat(combatTrainingKittySelectionne)">Start exercise</button>';
     }
@@ -1489,7 +1536,8 @@ function actualiserEntrainementCombatDynamique(root) {
       const status = card.querySelector(".kitty-statut");
       ecrireTexte(status, alloc.text);
       ecrirePropriete(status, "className", "kitty-statut " + alloc.cls);
-      ecrireAttributDynamique(card, "aria-label", kitty.nom + ", " + nomRoleChaton(kitty) + ", level " + kitty.niveau + ", " + alloc.text);
+      ecrireAttributDynamique(card, "aria-label", kitty.nom + ", " + nomRoleChaton(kitty) + ", "
+        + (estCombattantDedie(kitty) ? libelleNiveauKitty(kitty) : "level " + kitty.niveau) + ", " + alloc.text);
     }
   });
 }
@@ -1524,12 +1572,21 @@ function estSpecialistePermanentNonAssignable(kittyOuIndex) {
   return Boolean(globalThis.CatInc.save.permanentSpecialistRoleForKitty(kitty));
 }
 
+// A Fighter only fights (#401, balance_guide 9.3): no Camp task, Work slot,
+// manager role, exploration or new Job. Combat views keep their own pickers.
+function estCombattantDedie(kittyOuIndex) {
+  const kitty = Number.isInteger(kittyOuIndex)
+    ? etat.kittiesData[kittyOuIndex]
+    : kittyOuIndex;
+  return Boolean(kitty && METIERS[kitty.metier] && METIERS[kitty.metier].combat);
+}
+
 function kittyEligiblePourAffectationOrdinaire(kittyOuIndex) {
   const kitty = Number.isInteger(kittyOuIndex)
     ? etat.kittiesData[kittyOuIndex]
     : kittyOuIndex;
   return Boolean(kitty && !estIngenieur(kitty) && !estBernardoSuperviseur(kitty)
-    && !estSpecialistePermanentNonAssignable(kitty));
+    && !estSpecialistePermanentNonAssignable(kitty) && !estCombattantDedie(kitty));
 }
 
 function ordonnerCandidatsAffectationChats(candidats) {
@@ -1566,6 +1623,7 @@ function kittyPeutExecuterTacheCamp(kittyIndex, minLevel) {
     && !estBernardoSuperviseur(kitty)
     && !estIngenieur(kitty)
     && !estSpecialistePermanentNonAssignable(kitty)
+    && !estCombattantDedie(kitty)
     && (Number(kitty.niveau) || 0) >= Math.max(0, Number(minLevel) || 0)
     && !kittyIsBusy(kittyIndex)
     && !kittyIsInExplorationStaging(kittyIndex));
@@ -1588,7 +1646,7 @@ function kittyIsBusy(kittyIdx) {
 
 function isAvailableForAutoAssign(ki, currentSlots) {
   if (!etat.kittiesData[ki]) return false;
-  if (estBernardoSuperviseur(ki)) return false;
+  if (estBernardoSuperviseur(ki) || estCombattantDedie(ki)) return false;
   if (currentSlots && currentSlots.indexOf(ki) !== -1) return false;
   if (kittyIsBusy(ki)) return false;
   if (kittyEstManager(ki)) return false;
@@ -1663,10 +1721,9 @@ function autoAssignExplo(type, id) {
     slots = exploKittiesSelectionnees[id];
   } else if (type === 'zone') {
     var zone = zoneParId(id);
-    if (!zone) return;
+    if (!zone || zoneBloqueeParPorte(id)) return;
     difficulte = zone.difficulte; nbSlots = zone.slots;
-    if (!carteExploSlots[id]) carteExploSlots[id] = new Array(nbSlots).fill(null);
-    slots = carteExploSlots[id];
+    slots = emplacementsZone(id);
     if (slots[0] !== null && !estExplorateurDeZone(slots[0])) slots[0] = null;
   } else { return; }
 
@@ -1704,7 +1761,7 @@ function totalAlloue() {
   });
   total += managersAlloues.size;
   if (etat.combatTraining) total++;
-  if (CatInc.combat.result(etat.hollowTreeEncounter)?.outcome === "running") total += etat.hollowTreeEncounter.fighters.length;
+  CatInc.combat.running(etat).forEach(function(id) { total += etat.combatEncounters[id].fighters.length; });
   if (etat.formationEnCours) total++;
   if (etat.formationIngenieurEnCours) total++;
   if (etat.learningEnCours && Number.isInteger(etat.learningEnCours.kittyIndex)) total++;
@@ -1815,9 +1872,9 @@ function normaliserOccupationsChatons() {
       preflight: Boolean(options && options.preflight === true)
     });
   };
-  if (CatInc.combat.result(etat.hollowTreeEncounter)?.outcome === "running") {
-    etat.hollowTreeEncounter.fighters.forEach(function(f) { claim(f.kittyIndex); });
-  }
+  CatInc.combat.running(etat).forEach(function(id) {
+    etat.combatEncounters[id].fighters.forEach(function(f) { claim(f.kittyIndex); });
+  });
   if (etat.exploZoneEnCours) {
     var zoneBefore = etat.exploZoneEnCours.kittyIndices;
     var zoneAfter = Array.isArray(zoneBefore) ? zoneBefore.filter(function(ki) {
@@ -1923,8 +1980,16 @@ function normaliserOccupationsChatons() {
 
 function kittyAllocationLabel(kittyIdx) {
   const kittyForLabel = etat.kittiesData[kittyIdx];
-  if (kittyIsInCombat(kittyIdx)) return { text: "Fighting: Hollow tree", cls: "kitty-statut-explo" };
+  if (kittyIsInCombat(kittyIdx)) {
+    const encounterId = CatInc.combat.running(etat).find(function(id) {
+      return CatInc.combat.attempt(etat, id).fighters.some(function(f) { return f.kittyIndex === kittyIdx; });
+    });
+    return { text: "Fighting: " + CatInc.combat.encounter(encounterId).name, cls: "kitty-statut-explo" };
+  }
   if (kittyIsCombatTraining(kittyIdx)) return { text: "Practicing: Training clearing", cls: "kitty-statut-training" };
+  if (kittyEnConvalescence(kittyIdx)) {
+    return { text: "Resting: " + Math.ceil(CatInc.combat.resting(etat, kittyIdx) / 60) + " min", cls: "kitty-statut-training" };
+  }
   const missionZoneLabel = function(type, zoneId) { return type + ": " + (zoneId || "Unknown zone"); };
   if (typeof estBernardoSuperviseur === "function" && estBernardoSuperviseur(kittyForLabel)) {
     return { text: "Supervising Camp", cls: "kitty-statut-work" };
@@ -2011,7 +2076,7 @@ function kittyAllocationLabel(kittyIdx) {
     var z = zoneParId(explorationZoneId);
     var explorationZoneRevealed = Array.isArray(etat.zonesExplorees) && etat.zonesExplorees.includes(explorationZoneId);
     var explorationZoneLabel = explorationZoneRevealed && z ? explorationZoneId : null;
-    return { text: missionZoneLabel("Exploration", explorationZoneLabel), cls: "kitty-statut-explo" };
+    return { text: missionZoneLabel(etat.exploZoneEnCours.porte ? "Clearing Junk" : "Exploration", explorationZoneLabel), cls: "kitty-statut-explo" };
   }
   // Zone exploration (staged)
   var stagedZone = Object.keys(carteExploSlots).find(function(zoneId) {
@@ -2148,10 +2213,11 @@ function attentionsExploration() {
   Object.keys(etat.resultatsExplorationZones || {}).forEach(function(zoneId) {
     if (zoneParId(zoneId)) attentions.push({ kind: "zone-result", zoneId: zoneId, section: null, entityId: zoneId });
   });
-  const combat = CatInc.combat.result(etat.hollowTreeEncounter);
-  if (combat && combat.outcome !== "running") {
-    attentions.push({kind:"combat-result", zoneId:CONFIG.hollowTreeCombat.zoneId, section:null, entityId:"hollow-tree"});
-  }
+  Object.keys(etat.combatEncounters || {}).forEach(function(id) {
+    if (CatInc.combat.result(etat.combatEncounters[id]).outcome !== "running") {
+      attentions.push({kind:"combat-result", zoneId:CatInc.combat.encounter(id).zoneId, section:null, entityId:id});
+    }
+  });
   return attentions;
 }
 
@@ -2502,6 +2568,10 @@ function capaciteMaisonCampHousing(item) {
     : 1;
 }
 
+// Housing is a game rule, not a Camp screen one (ticket #419). The game
+// settles it where a bed can open, close or move: a Cat arrives
+// (terminerSequence), every Camp change (sauvegarderCampPrototype) and the
+// load (chargerCampPrototype). Drawing the Camp never changes it.
 function normaliserHousingAssignmentsCamp() {
   const assignments = housingAssignmentsCamp();
   const houses = maisonsCampActivesPourHousing();
@@ -2675,6 +2745,33 @@ function appliquerXpChat(k, gained, onLevelUp) {
   return result.levelsGained;
 }
 
+// Whisker of Wisdom (#401): the feedable resource that carries a new
+// Fighter's Camp XP to the other Cats. Its XP per unit is in the catalogue.
+const WHISKER_OF_WISDOM_ID = "whiskerOfWisdom";
+
+// Every XP a Cat earned since its first level, plus the XP in progress.
+function xpCampTotaleChat(kitty) {
+  let total = Math.max(0, Number(kitty && kitty.xp) || 0);
+  for (let niveau = 0; niveau < (Number(kitty && kitty.niveau) || 0); niveau++) total += xpPourNiveau(niveau);
+  return total;
+}
+
+function whiskersPourXp(xp) {
+  return xp > 0 ? Math.ceil(xp / resourceApi.definition(WHISKER_OF_WISDOM_ID).feedXp - 1e-9) : 0;
+}
+
+// A Fighter keeps only their Combat Level. Their whole Camp XP becomes
+// Whiskers of Wisdom, rounded up so nothing is lost, and their Camp level
+// returns to its start. Returns the Whiskers granted.
+function convertirXpCampFighter(kitty) {
+  if (!estCombattantDedie(kitty)) return 0;
+  const whiskers = whiskersPourXp(xpCampTotaleChat(kitty));
+  kitty.niveau = 0;
+  kitty.xp = 0;
+  if (whiskers > 0) resourceApi.grant(etat, WHISKER_OF_WISDOM_ID, whiskers);
+  return whiskers;
+}
+
 // Production engine lives in js/core/production.js.
 const productionProcBonus = globalThis.CatInc.production.productionProcBonus;
 const avancerRecetteSlot = globalThis.CatInc.production.avancerRecetteSlot;
@@ -2755,6 +2852,8 @@ function rangIngenieurInfo(kitty) {
 }
 
 function niveauMaxChat(kitty) {
+  // A Fighter's only level is their Combat Level: no Camp XP is banked (#401).
+  if (estCombattantDedie(kitty)) return 0;
   const info = rangIngenieurInfo(kitty);
   // Ticket #349-D: no global ceiling; a Rank 2 Camp Engineer keeps its own
   // Level 100 ceiling, which bounds its AFK ratio contribution.
@@ -4906,6 +5005,14 @@ function charger() {
   if (typeof normaliserOccupationsChatons === "function" && normaliserOccupationsChatons()) {
     migrationSauvegardeAPersister = true;
   }
+  // A Fighter has one level (#401): Camp XP still on a Fighter from an older
+  // save becomes Whiskers of Wisdom, as on validation.
+  etat.kittiesData.forEach(function(kitty) {
+    if (estCombattantDedie(kitty) && (kitty.niveau > 0 || kitty.xp > 0)) {
+      convertirXpCampFighter(kitty);
+      migrationSauvegardeAPersister = true;
+    }
+  });
 
   // Promotion remains in the browser layer because it creates a notification and a log.
   if (etat.itemsAppris.includes("schoolGuide") || etat.jobCenterConstruit) assignerGangLeader();
@@ -5392,18 +5499,30 @@ function queteQuotidienneParDefaut(dateKey) {
   };
 }
 
+function queteQuotidienneEstDuJour(q, dateKey) {
+  return Boolean(q && q.dateKey === dateKey && DAILY_RECIPE_FAMILIES.includes(q.recipeFamily)
+    && Number.isInteger(q.scoutingSuccesses)
+    && Number.isInteger(q.catLevelUps)
+    && Number.isInteger(q.recipesCompleted));
+}
+
 function initialiserQuetesQuotidiennes() {
   if (!dailyQuetesDebloquees()) return false;
   const dateKey = cleDateParis(Date.now());
-  const actuel = etat.dailyQuests;
-  if (!actuel || actuel.dateKey !== dateKey || !DAILY_RECIPE_FAMILIES.includes(actuel.recipeFamily)
-      || !Number.isInteger(actuel.scoutingSuccesses)
-      || !Number.isInteger(actuel.catLevelUps)
-      || !Number.isInteger(actuel.recipesCompleted)) {
-    etat.dailyQuests = queteQuotidienneParDefaut(dateKey);
-    return true;
-  }
-  return false;
+  if (queteQuotidienneEstDuJour(etat.dailyQuests, dateKey)) return false;
+  etat.dailyQuests = queteQuotidienneParDefaut(dateKey);
+  return true;
+}
+
+// The set the HUD shows. After midnight the stored set moves to the new day
+// when the game next records progress or a claim; drawing never writes it
+// (ticket #419).
+function queteQuotidienneAffichee() {
+  if (!dailyQuetesDebloquees()) return null;
+  const dateKey = cleDateParis(Date.now());
+  return queteQuotidienneEstDuJour(etat.dailyQuests, dateKey)
+    ? etat.dailyQuests
+    : queteQuotidienneParDefaut(dateKey);
 }
 
 function modifierQueteQuotidienne(modifier) {
@@ -5624,8 +5743,8 @@ function toggleDailyQuestsHud() {
 function renduQuetesQuotidiennes() {
   const panneau = document.getElementById("daily-quests-hud");
   if (!panneau) return;
-  const q = etat.dailyQuests;
-  const visible = dailyQuetesDebloquees() && q && q.rewardClaimed !== true;
+  const q = queteQuotidienneAffichee();
+  const visible = Boolean(q && q.rewardClaimed !== true);
   if (panneau.hidden === visible) panneau.hidden = !visible;
   const ariaHidden = visible ? "false" : "true";
   if (panneau.getAttribute("aria-hidden") !== ariaHidden) panneau.setAttribute("aria-hidden", ariaHidden);
@@ -5739,11 +5858,6 @@ function renduObjectifs() {
   const liste = document.getElementById("objectif-guide-liste");
   if (!panneau || !liste) return;
 
-  const reset = initialiserQuetesQuotidiennes();
-  if (reset) {
-    sauvegarder();
-    exploTabDirty = true;
-  }
   renduQuetesQuotidiennes();
   const actifs = objectifsActifsTries();
   renduObjectifsCamp(actifs);
@@ -6147,11 +6261,6 @@ function renduRessources(u) {
 
   var boostEl = domParId("work-boost-indicator");
   var boostActif = !!(etat.workBoostFinTs && Date.now() < etat.workBoostFinTs);
-  if (!boostActif && etat.birdPremiereReussie && etat.workBoostFinTs
-      && !progressionCamp().workBoostCueDismissed) {
-    progressionCamp().workBoostCueDismissed = true;
-    sauvegarder();
-  }
   if (document.body) document.body.classList.toggle("work-boost-actif", boostActif);
   if (boostEl) {
     var boostRestant = boostActif
@@ -6208,7 +6317,6 @@ function afficherTauxNet(elementId, net) {
 
 // ── 9b. Catch sequence (header)
 function renduSequence() {
-  if (annulerArriveeChatQuatreAvantSawmill()) sauvegarder();
   const enCours = etat.sequenceEnCours && tempsRestantSequence() > 0;
   const pret = !enCours;
   const restant = etat.afficherTempsAjusteRecrutement
@@ -6462,7 +6570,7 @@ document.addEventListener("scroll", positionnerStatsAttrapagePopover, true);
 
 // ── 9c. Work resources (separate Gathering and Processing views)
 const WORK_RECIPE_PROFILES = Object.freeze({
-  "hollow-tree-forge": { rawAction: "forge", procAction: "forge", procMultAction: "forge", rawUnlocked: function() { return etat.itemsAppris.includes("workshopPlans") && CatInc.combat.learned(etat); }, procUnlocked: function() { return etat.itemsAppris.includes("workshopPlans") && CatInc.combat.learned(etat); } },
+  "hollow-tree-forge": { rawAction: "forge", procAction: "forge", procMultAction: "forge", rawUnlocked: function() { return etat.itemsAppris.includes("workshopPlans") && CatInc.combat.cleared(etat, "hollowTree"); }, procUnlocked: function() { return etat.itemsAppris.includes("workshopPlans") && CatInc.combat.cleared(etat, "hollowTree"); } },
   "workshop-forge": { rawAction: "forge", procAction: "forge", procMultAction: "forge", rawUnlocked: function() { return etat.itemsAppris.includes("workshopPlans"); }, procUnlocked: function() { return etat.itemsAppris.includes("workshopPlans"); } },
   "workshop-metal": { rawAction: "recoverMetal", procAction: "smeltMetal", procMultAction: "smeltMetal", rawUnlocked: function() { return etat.itemsAppris.includes("workshopPlans"); }, procUnlocked: function() { return etat.itemsAppris.includes("workshopPlans"); } },
   "workshop-leather": { rawAction: "recoverHides", procAction: "tanLeather", procMultAction: "tanLeather", rawUnlocked: function() { return etat.itemsAppris.includes("workshopPlans"); }, procUnlocked: function() { return etat.itemsAppris.includes("workshopPlans"); } },
@@ -8728,8 +8836,10 @@ function distribuerFood(mode) {
   if (mode === 'egal') {
     var xpParChat = Math.floor(xpBudget / nbChats);
     if (!xpParChat) { afficherNotification("Not enough XP to distribute evenly."); return; }
-    // floor division: each cat gets at most xpParChat XP, no overshoot
+    // floor division: each cat gets at most xpParChat XP, no overshoot.
+    // A Cat at its ceiling (a Fighter, #401) takes no share, so no food is lost.
     etat.kittiesData.forEach(function(k) {
+      if (!k || k.niveau >= niveauMaxChat(k)) return;
       var recap = recapPour(k);
       donnerXp(k, consommerXp(xpParChat, false, recap), recap);
     });
@@ -8921,7 +9031,8 @@ function renduManagement() {
 
     const metierLabel = kitty.metier ? nomRoleChaton(kitty) : "Stray Cat";
     const alloc = kittyAllocationLabel(i);
-    rendreActivableClavier(carte, kitty.nom + ", " + metierLabel + (niveauxGangVisibles ? ", level " + kitty.niveau : "") + ", " + alloc.text);
+    rendreActivableClavier(carte, kitty.nom + ", " + metierLabel + (niveauxGangVisibles
+      ? ", " + (estCombattantDedie(kitty) ? libelleNiveauKitty(kitty) : "level " + kitty.niveau) : "") + ", " + alloc.text);
     carte.dataset.kittyIndex = String(i);
     carte.setAttribute("aria-pressed", kittySelectionnee === i ? "true" : "false");
     const spans = [
@@ -8929,7 +9040,8 @@ function renduManagement() {
       { cls: "kitty-metier" + (kitty.metier ? "" : " kitty-vagabond"), txt: metierLabel },
       { cls: "kitty-statut " + alloc.cls, txt: alloc.text }
     ];
-    if (niveauxGangVisibles) spans.splice(2, 0, { cls: "kitty-niveau", txt: "Lvl " + kitty.niveau });
+    if (niveauxGangVisibles) spans.splice(2, 0, { cls: "kitty-niveau",
+      txt: estCombattantDedie(kitty) ? libelleNiveauKitty(kitty) : "Lvl " + kitty.niveau });
     spans.forEach(function(s) {
       const el = document.createElement("span");
       el.className   = s.cls;
@@ -9014,8 +9126,9 @@ function renduManagement() {
   droite.className = "detail-droite";
   let hasContent = false;
 
-  // Experience section — only shown after first Catnip Salad ever crafted
-  if (etat.premiereSaladeFaite) {
+  // Experience section — only shown after first Catnip Salad ever crafted.
+  // A Fighter has no Camp level: their Combat Level shows in the Job section.
+  if (etat.premiereSaladeFaite && !estCombattantDedie(k)) {
     hasContent = true;
     const isEngineer = k.metier === ENGINEER_JOB_ID;
     const engineerInfo = isEngineer ? rangIngenieurInfo(k) : null;
@@ -9235,6 +9348,8 @@ function rendu() {
   }
   renduInteractionEnAttente = false;
   renduDialogueRapideCamp();
+  // Still settled here: rendu() follows every action, and the load settles it
+  // too (charger), so a reload keeps the same save (ticket #419).
   if (typeof normaliserOccupationsChatons === "function" && normaliserOccupationsChatons()) sauvegarder();
   const u = unlocks();
   renduRessources(u);
@@ -9540,18 +9655,22 @@ function projectionActivitesExploration() {
   });
   if (etat.exploZoneEnCours) {
     const action = etat.exploZoneEnCours;
-    ajouter("active", "zone", action.zoneId, action.zoneId, "Zone exploration", "Exploration in progress", action.kittyIndices, action);
+    ajouter("active", "zone", action.zoneId, action.zoneId, action.porte ? "Junk clearing" : "Zone exploration",
+      action.porte ? "Clearing in progress" : "Exploration in progress", action.kittyIndices, action);
   }
   if (etat.combatTraining && entrainementCombatDisponible()) {
     ajouter("active", "training", "dummy", "woodlandEntrance.training", nomExerciceCombat(), "Practicing", [etat.combatTraining.kittyIndex]);
   }
-  const combat = CatInc.combat.result(etat.hollowTreeEncounter);
-  if (combat) {
-    ajouter(combat.outcome === "running" ? "active" : "ready", "encounter", "hollow-tree", CONFIG.hollowTreeCombat.zoneId,
-      "Hollow Tree encounter", libelleResultatAffrontement(combat.outcome), etat.hollowTreeEncounter.fighters.map(function(f) { return f.kittyIndex; }));
-  } else if (affrontementArbreDisponible() && !CatInc.combat.learned(etat)) {
-    ajouter("places", "encounter", "hollow-tree", CONFIG.hollowTreeCombat.zoneId, "Hollow Tree encounter", "Combat Lv 5 recommended");
-  }
+  CatInc.combat.encounterIds().forEach(function(id) {
+    const encounter = CatInc.combat.encounter(id), attempt = CatInc.combat.attempt(etat, id);
+    const combat = CatInc.combat.result(attempt);
+    if (combat) {
+      ajouter(combat.outcome === "running" ? "active" : "ready", "encounter", id, encounter.zoneId,
+        encounter.name, libelleResultatAffrontement(combat.outcome), attempt.fighters.map(function(f) { return f.kittyIndex; }));
+    } else if (rencontreCombatDisponible(id) && !CatInc.combat.cleared(etat, id)) {
+      ajouter("places", "encounter", id, encounter.zoneId, encounter.name, "Combat Lv " + encounter.recommendedLevel + " recommended");
+    }
+  });
   Object.keys(etat.resultatsCampaigns).forEach(function(id) {
     const def = CONFIG.campaigns[id], result = etat.resultatsCampaigns[id];
     if (def) ajouter("ready", "campaign", id, def.zone, def.nom,
@@ -9627,7 +9746,7 @@ function restaurerPositionExploration(contexte, focus) {
 }
 
 function ouvrirActivitesExploration() {
-  if (!unlocks().exploration || !explorationCampFonctionnelle() || !autoriserActionTableOperationsCamp()) return false;
+  if (!unlocks().exploration || !worldMapDebloquee() || !explorationCampFonctionnelle() || !autoriserActionTableOperationsCamp()) return false;
   if (!explorationActivitesVue && explorationActivitesListeRetour) return retourContexteActivitesExploration();
   if (!explorationActivitesVue) {
     explorationActivitesRetour = capturerContexteExploration();
@@ -9797,7 +9916,7 @@ function ouvrirActiviteExploration(cle, depuisGang) {
   requestAnimationFrame(function() {
     const cible = row.type === "campaign" ? document.querySelector('[data-campaign-id="' + row.id + '"]')
       : row.type === "scouting" ? document.querySelector('[data-scouting-id="' + row.id + '"]')
-      : document.getElementById(row.type === "zone" ? "section-explo-mission" : row.type === "encounter" ? "hollow-tree-combat" : entrainementCombatDisponible() ? "combat-training" : "exploration-bramble-encounter");
+      : document.getElementById(row.type === "zone" ? "section-explo-mission" : row.type === "encounter" ? "combat-encounters" : entrainementCombatDisponible() ? "combat-training" : "exploration-bramble-encounter");
     if (cible) { cible.setAttribute("tabindex", "-1"); cible.focus(); cible.scrollIntoView({ block: "center" }); }
   });
   return true;
@@ -9902,16 +10021,17 @@ function synchroniserWorldMap(projection) {
   const ouverte = !explorationActivitesVue && explorationWorldMapOuverte && worldMapDebloquee();
   const contenu = document.getElementById("contenu-explorations");
   contenu.classList.toggle("exploration-world-map-open", ouverte);
-  const bouton = document.getElementById("exploration-world-map-button");
-  bouton.disabled = !worldMapDebloquee();
+  // World Map and Activities stay hidden until the Compass reward unlocks them;
+  // with Region map alone, the whole view switcher is omitted (no spoiler).
+  const vuesDebloquees = worldMapDebloquee();
+  document.getElementById("exploration-view-buttons").hidden = !vuesDebloquees;
+  document.getElementById("exploration-region-navigation").hidden = !vuesDebloquees && document.getElementById("exploration-context-back").hidden;
   ["region-map", "world-map", "activities"].forEach(function(view) {
     const actif = view === "activities" ? !!explorationActivitesVue : view === "world-map" ? ouverte : !ouverte && !explorationActivitesVue;
     const button = document.getElementById("exploration-" + view + "-button");
     button.classList.toggle("btn-filtre-work-actif", actif);
     button.setAttribute("aria-pressed", actif ? "true" : "false");
   });
-  document.getElementById("exploration-world-map-status").hidden = worldMapDebloquee();
-  ecrireTexte(document.getElementById("exploration-world-map-status"), worldMapDebloquee() ? "" : "Locked: claim the Compass (Navigate through the woods).");
   document.getElementById("exploration-world-map").hidden = !ouverte;
   const region = regionParId(idRegionExplorationCourante());
   if (region && !Object.prototype.hasOwnProperty.call(region.zones, carteZoneSelectionnee)) {
@@ -10299,6 +10419,52 @@ function renduRecompensesCampaignEnAttente(recompenses) {
     + '</div></div>';
 }
 
+// Ticket #24: the entry-gate card replaces the Explore card while the gate
+// blocks the zone. Its progress reuses the zone run timer element IDs.
+function renduCartePorteZone(zoneId, zone, gate) {
+  const run = deblayageZoneEnCours(zoneId) ? etat.exploZoneEnCours : null;
+  let html = '<div class="explo-card explo-card-gate" data-zone-gate="' + echapperAttributHtml(gate.type) + '">';
+  html += '<div class="explo-nom"><img class="interface-icon" src="img/interface/Trash_Final.png" alt=""> Junk blocks the way</div>';
+  html += '<div class="explo-description">Clear it before exploring this zone.</div>';
+  html += '<div class="explo-meta">' + interfaceIconHtml("hourglass") + ' ' + formaterTempsStat(gate.duration)
+    + ' &nbsp;&middot;&nbsp; ' + KITTY_ICON + ' ' + gate.kittyCount + ' Cat' + (gate.kittyCount > 1 ? 's' : '')
+    + ' &nbsp;&middot;&nbsp; Lv ' + gate.minLevel + '+</div>';
+  if (run) {
+    const elapsed   = (Date.now() - run.startTs) / 1000;
+    const remaining = Math.max(0, run.duree - elapsed);
+    const prog      = run.duree > 0 ? Math.min(1, elapsed / run.duree) : 1;
+    const names     = run.kittyIndices.map(function(i) { return etat.kittiesData[i] ? etat.kittiesData[i].nom : "?"; }).join(", ");
+    html += '<p class="carte-detail-desc">' + KITTY_ICON + ' ' + echapperAttributHtml(names) + ' clearing the Junk...</p>';
+    html += '<div class="conteneur-barre"><div class="barre barre-explo" id="barre-explo-zone" style="width:' + Math.round(prog * 100) + '%"></div></div>';
+    html += '<div class="explo-timer" id="timer-explo-zone">' + formaterTempsStat(Math.ceil(remaining)) + ' remaining</div>';
+    return html + '</div>';
+  }
+  const slots = emplacementsZone(zoneId);
+  html += '<div class="explo-slots">';
+  slots.forEach(function(ki, si) {
+    const k = ki === null ? null : etat.kittiesData[ki];
+    html += '<div class="explo-slot-wrap">';
+    html += '<div class="explo-slot ' + (k ? 'explo-slot-filled' : 'explo-slot-empty') + '" data-explo-trigger="zone:' + zoneId + ':' + si + '"'
+      + attributsActivationClavier((k ? "Change " + k.nom + " in " : "Assign a cat to ") + zone.nom + ", slot " + (si + 1))
+      + ' onclick="ouvrirModalExploZone(\'' + zoneId + '\',' + si + ')">';
+    if (k) {
+      html += '<span class="explo-slot-emoji">' + kittyIconHtml(k) + '</span>';
+      html += '<div class="explo-slot-kitty-info"><span class="explo-slot-kitty-nom">' + echapperAttributHtml(k.nom) + '</span>'
+        + '<span class="explo-slot-kitty-power">Lv ' + (Number(k.niveau) || 0) + '</span></div>';
+    } else {
+      html += '<div class="explo-slot-plus">+</div>';
+    }
+    html += '</div>';
+    if (k) html += '<button class="explo-slot-remove" aria-label="Remove ' + echapperAttributHtml(k.nom) + ' from ' + echapperAttributHtml(zone.nom) + '" onclick="retirerKittyExploZone(\'' + zoneId + '\',' + si + ')"><img src="img/interface/Red Cross_Final.png?v=0.0029" alt=""></button>';
+    html += '</div>';
+  });
+  html += '</div>';
+  const canLaunch = !etat.exploZoneEnCours && slots.every(function(ki) { return ki !== null; });
+  if (etat.exploZoneEnCours) html += '<div class="explo-locked-reason"><span class="interface-symbol interface-warning" aria-hidden="true"></span> Another zone run is in progress.</div>';
+  html += '<button class="btn-lancer-explo"' + (canLaunch ? '' : ' disabled') + ' onclick="lancerDeblayageZone()">Clear Junk</button>';
+  return html + '</div>';
+}
+
 function renderCampaignCards() {
   const listeEl   = document.getElementById("liste-campaigns");
   const scoutEl   = document.getElementById("liste-scoutings");
@@ -10310,7 +10476,7 @@ function renderCampaignCards() {
   const zoneId = carteZoneSelectionnee;
   synchroniserNavigationExplorationMobile();
   renduEntrainementCombat();
-  renduAffrontementArbre();
+  renduRencontresCombat();
   const rencontreBramble = document.getElementById("exploration-bramble-encounter");
   if (rencontreBramble) rencontreBramble.hidden = zoneId !== "woodlandEntrance.training"
     || !rencontreBrambleDisponible() || storyEstVue("storyBrambleVue");
@@ -10330,6 +10496,10 @@ function renderCampaignCards() {
   if (zone && zone.type !== "home" && !exploree) {
     if (campScoutGrid)  campScoutGrid.style.display  = "none";
     if (missionSection) missionSection.style.display = "";
+    if (zoneBloqueeParPorte(zoneId)) {
+      if (missionEl) missionEl.innerHTML = renduCartePorteZone(zoneId, zone, porteEntreeZone(zoneId));
+      return;
+    }
     const inProgress = !!(etat.exploZoneEnCours && etat.exploZoneEnCours.zoneId === zoneId);
     const resultatZone = etat.resultatsExplorationZones[zoneId];
     html += '<div class="explo-card">';
@@ -10351,8 +10521,7 @@ function renderCampaignCards() {
       html += '<div class="conteneur-barre"><div class="barre barre-explo" id="barre-explo-zone" style="width:' + Math.round(prog * 100) + '%"></div></div>';
       html += '<div class="explo-timer" id="timer-explo-zone">' + formaterTempsStat(Math.ceil(remaining)) + ' remaining</div>';
     } else {
-      if (!carteExploSlots[zoneId]) carteExploSlots[zoneId] = new Array(zone.slots).fill(null);
-      const slots     = carteExploSlots[zoneId];
+      const slots     = emplacementsZone(zoneId);
       const power     = slots.reduce(function(s, ki) { return s + (ki !== null && etat.kittiesData[ki] ? kittyEP(ki) : 0); }, 0);
       const allFilled = slots.every(function(k) { return k !== null; });
       html += '<div class="explo-slots">';
@@ -10907,7 +11076,8 @@ function renduCarteGrille() {
       const scoutingRewardReady = scoutingIdsAvecButinZone(zoneId).length > 0;
       const selected   = carteZoneSelectionnee === zoneId;
       const locked     = zone.type !== "home" && !explorateurOk;
-      const zoneEtatLabel = locked ? "locked" : (inProgress ? "exploration in progress" : (exploree ? "explored" : "unexplored"));
+      const zoneEtatLabel = locked ? "locked" : (inProgress ? (deblayageZoneEnCours(zoneId) ? "clearing Junk" : "exploration in progress")
+        : (exploree ? "explored" : (zoneBloqueeParPorte(zoneId) ? "blocked by Junk" : "unexplored")));
 
       parts.forEach(function(p, pi) {
         const isPrimary = pi === 0;
@@ -10949,10 +11119,12 @@ function renduCarteGrille() {
         if (markerAnchor) {
           const markerLeft = markerAnchor.x / COLS * 100;
           const markerTop = (ROWS - markerAnchor.y) / ROWS * 100;
-          html += '<div class="carte-zone-state-layer" data-zone-marker-id="' + zoneId + '" data-zone-marker-state="' + (locked ? 'locked' : inProgress ? 'progress' : 'unknown') + '"'
+          const junk = !locked && !inProgress && zoneBloqueeParPorte(zoneId);
+          html += '<div class="carte-zone-state-layer" data-zone-marker-id="' + zoneId + '" data-zone-marker-state="' + (locked ? 'locked' : inProgress ? 'progress' : junk ? 'junk' : 'unknown') + '"'
             + ' style="grid-column:2/' + (COLS + 2) + ';grid-row:1/' + (ROWS + 1) + ';--zone-marker-x:' + markerLeft + '%;--zone-marker-y:' + markerTop + '%" aria-hidden="true">'
             + (locked ? '<span class="carte-zone-state-marker carte-icone">' + interfaceIconHtml("lock") + '</span>'
               : inProgress ? marqueurExplorationZoneHtml(etat.exploZoneEnCours)
+              : junk ? '<span class="carte-zone-state-marker carte-icone carte-badge-junk"><img class="interface-icon" src="img/interface/Trash_Final.png" alt=""></span>'
               : '<span class="carte-zone-state-marker carte-badge-inconnu">?</span>')
             + '</div>';
         }
@@ -11053,7 +11225,9 @@ function renduZoneInfo() {
   const key = (zoneId || '') + '|' + exploree + '|' + completedCamps + '|' + activeScouts
     + '|' + pendingCampaignResults + '|' + pendingZoneResult + '|' + scoutingRewards
     + '|' + rencontreBrambleDisponible() + '|' + entrainementCombatDisponible() + '|' + !!etat.combatTraining
-    + '|' + (CatInc.combat.result(etat.hollowTreeEncounter)?.outcome || '') + '|' + CatInc.combat.learned(etat);
+    + '|' + rencontresCombatZone(zoneId).map(function(id) {
+      return (CatInc.combat.result(CatInc.combat.attempt(etat, id))?.outcome || '') + ':' + CatInc.combat.cleared(etat, id);
+    }).join(',');
   if (key === _zoneInfoKey) return;
   _zoneInfoKey = key;
 
@@ -11083,8 +11257,8 @@ function renduZoneInfo() {
     return !!etat.scoutingsEnCours[scouting.id];
   }).length;
   const inactiveScoutingCount = Math.max(0, scoutingsZone.length - activeScoutingCount);
-  const serviceCombat = (zoneId === "woodlandEntrance.training" && rencontreBrambleDisponible())
-    || (zoneId === CONFIG.hollowTreeCombat.zoneId && affrontementArbreDisponible());
+  const rencontreZone = rencontresCombatZone(zoneId).filter(rencontreCombatDisponible)[0] || null;
+  const serviceCombat = (zoneId === "woodlandEntrance.training" && rencontreBrambleDisponible()) || !!rencontreZone;
   let mobileSummary = '<span><strong>1</strong> Exploration mission</span>';
   if (zoneAccessible) {
     if (campagnesZone.length === 0 && scoutingsZone.length === 0 && !serviceCombat) {
@@ -11093,9 +11267,9 @@ function renduZoneInfo() {
       mobileSummary = campagnesZone.length ? '<span class="zone-info-mobile-done"><strong>' + campaignsDoneCount + '</strong> Campaign'
         + (campaignsDoneCount === 1 ? '' : 's') + ' done</span>' : '';
       if (serviceCombat) {
-        mobileSummary += '<span class="zone-info-mobile-active">' + (zoneId === CONFIG.hollowTreeCombat.zoneId
-          ? (CatInc.combat.learned(etat) ? 'Cleared' : CatInc.combat.result(etat.hollowTreeEncounter)
-            ? libelleResultatAffrontement(CatInc.combat.result(etat.hollowTreeEncounter).outcome) : 'Encounter') : entrainementCombatDisponible()
+        mobileSummary += '<span class="zone-info-mobile-active">' + (rencontreZone
+          ? (CatInc.combat.cleared(etat, rencontreZone) ? 'Cleared' : CatInc.combat.attempt(etat, rencontreZone)
+            ? libelleResultatAffrontement(CatInc.combat.result(CatInc.combat.attempt(etat, rencontreZone)).outcome) : 'Encounter') : entrainementCombatDisponible()
           ? (etat.combatTraining ? 'Dummy exercise active' : 'Dummy exercise available') : 'Talk to Bramble') + '</span>';
       }
       if (campaignsAvailableCount > 0) {
@@ -11270,7 +11444,9 @@ function renduModalExplo() {
   const { slotIndex } = exploModalOuvert;
   let html = "";
 
-  const requiredExploratorSlot = !!(exploModalOuvert.zoneId && slotIndex === 0);
+  const porteModal = exploModalOuvert.zoneId && zoneBloqueeParPorte(exploModalOuvert.zoneId)
+    ? porteEntreeZone(exploModalOuvert.zoneId) : null;
+  const requiredExploratorSlot = !!(exploModalOuvert.zoneId && slotIndex === 0 && !porteModal);
   var kittyList = etat.kittiesData
     .map(function(k, i) { return { k: k, i: i }; })
     .filter(function(entry) {
@@ -11297,15 +11473,17 @@ function renduModalExplo() {
         : false;
       const validExplorator = !requiredExploratorSlot || estExplorateurDeZone(i);
       const occupied = kittyIsBusy(i);
+      const levelTooLow = niveauInsuffisantPorteZone(i, porteModal);
       const disabled = onExplo || inOtherSlot || inWorker || isManager || inTraining || isLearning
-        || inDemolition || onZoneExplo || inZoneSlot || onScouting || occupied || !validExplorator;
+        || inDemolition || onZoneExplo || inZoneSlot || onScouting || occupied || !validExplorator || levelTooLow;
       return Object.assign(entry, {
         kittyIndex: i,
         availableForCurrentAction: !disabled,
         disabled: disabled,
-        forcable: validExplorator && !onExplo && !inOtherSlot && !inTraining && !isLearning
+        forcable: validExplorator && !levelTooLow && !onExplo && !inOtherSlot && !inTraining && !isLearning
           && !inDemolition && !onZoneExplo && !inZoneSlot && !onScouting && (inWorker || isManager),
         statusLabel: !validExplorator ? "Explorator required"
+          : levelTooLow ? "Level " + porteModal.minLevel + " required"
           : occupied ? kittyAllocationLabel(i).text
             : (inOtherSlot || inZoneSlot) ? "in another slot" : ""
       });
@@ -11362,12 +11540,18 @@ function selectionnerKittySlot(kittyIndex) {
     const { zoneId, slotIndex } = exploModalOuvert;
     const z = zoneParId(zoneId);
     if (!z) { fermerModalExplo(); return; }
-    if (slotIndex === 0 && !estExplorateurDeZone(kittyIndex)) {
+    const gate = zoneBloqueeParPorte(zoneId) ? porteEntreeZone(zoneId) : null;
+    if (gate && niveauInsuffisantPorteZone(kittyIndex, gate)) {
+      afficherNotification("Level " + gate.minLevel + " required to clear this Junk.");
+      return;
+    }
+    if (!gate && slotIndex === 0 && !estExplorateurDeZone(kittyIndex)) {
       afficherNotification("An Explorator is required in the first slot.");
       return;
     }
-    if (!carteExploSlots[zoneId]) carteExploSlots[zoneId] = new Array(z.slots).fill(null);
-    carteExploSlots[zoneId][slotIndex] = kittyIndex;
+    const zoneSlots = emplacementsZone(zoneId);
+    if (slotIndex < 0 || slotIndex >= zoneSlots.length) { fermerModalExplo(); return; }
+    zoneSlots[slotIndex] = kittyIndex;
     exclusifyStagedKitty(kittyIndex, 'zone', zoneId);
     jouerSonAffectation();
     fermerModalExplo();
@@ -11551,9 +11735,7 @@ function clicZoneCarte(zoneId) {
   carteZoneSelectionnee = zoneId;
   accuserVueNouvelleZoneExploration(zoneId);
   if (mobile) explorationMobileVue = "map";
-  if (carteZoneSelectionnee && !carteExploSlots[zoneId]) {
-    carteExploSlots[zoneId] = new Array(z.slots).fill(null);
-  }
+  if (carteZoneSelectionnee) emplacementsZone(zoneId);
   exploTabDirty = true;
   // Selecting a zone only changes its outline and adjacent information. Keep
   // the existing map and global fog SVG alive so its animations never restart
@@ -11581,7 +11763,7 @@ function lancerExploZone() {
   const zoneId = carteZoneSelectionnee;
   if (!zoneId || etat.exploZoneEnCours || etat.resultatsExplorationZones[zoneId]) return;
   const z = zoneParId(zoneId);
-  if (!z || zoneEstExploree(zoneId)) return;
+  if (!z || zoneEstExploree(zoneId) || zoneBloqueeParPorte(zoneId)) return;
   const slots = carteExploSlots[zoneId] || [];
   if (!slots.every(function(k) { return k !== null; })) return;
   if (new Set(slots).size !== slots.length || slots.some(function(ki) {
@@ -11606,6 +11788,7 @@ function lancerExploZone() {
 function terminerExploZone() {
   if (!etat.exploZoneEnCours) return;
   const mission = etat.exploZoneEnCours;
+  if (mission.porte) { terminerDeblayageZone(mission); return; }
   const zoneId = mission.zoneId;
   const z = zoneParId(zoneId);
   const success = Boolean(z) && Math.random() < explorationChance("zones", zoneId, puissanceExplorationLancee(mission), z.difficulte);
@@ -11625,6 +11808,79 @@ function terminerExploZone() {
   ajouterLog("event", success
     ? "Zone exploration completed. The zone is ready to reveal."
     : "Zone exploration failed. " + names + " returned safely.");
+}
+
+// ── Ticket #24: zone entry gate (clearJunk) ──────────────────
+// A reachable zone may carry one canonical `entryGate`. While it is not
+// cleared, the zone stays visible but ordinary Exploration cannot start. The
+// clearing is the same timed zone run (`etat.exploZoneEnCours`, tagged with
+// `porte`), so Cat occupation, AFK/offline completion, debug speed and save
+// reuse the zone run physics. Clearing grants nothing and never explores.
+function porteEntreeZone(zoneId) {
+  const zone = zoneParId(zoneId);
+  const gate = zone && zone.entryGate;
+  return gate && gate.type === "clearJunk" ? gate : null;
+}
+
+function zoneBloqueeParPorte(zoneId) {
+  return Boolean(porteEntreeZone(zoneId))
+    && !(etat.portesZonesOuvertes || []).includes(zoneId)
+    && !zoneEstExploree(zoneId);
+}
+
+function deblayageZoneEnCours(zoneId) {
+  const run = etat.exploZoneEnCours;
+  return Boolean(run && run.porte && (!zoneId || run.zoneId === zoneId));
+}
+
+function niveauInsuffisantPorteZone(kittyIndex, gate) {
+  const kitty = etat.kittiesData[kittyIndex];
+  return Boolean(gate && kitty && (Number(kitty.niveau) || 0) < gate.minLevel);
+}
+
+function emplacementsZoneAttendus(zoneId) {
+  const zone = zoneParId(zoneId);
+  if (!zone) return 0;
+  return zoneBloqueeParPorte(zoneId) ? porteEntreeZone(zoneId).kittyCount : zone.slots;
+}
+
+function emplacementsZone(zoneId) {
+  const count = emplacementsZoneAttendus(zoneId);
+  if (!carteExploSlots[zoneId] || carteExploSlots[zoneId].length !== count) {
+    carteExploSlots[zoneId] = new Array(count).fill(null);
+  }
+  return carteExploSlots[zoneId];
+}
+
+function lancerDeblayageZone() {
+  if (!autoriserActionTableOperationsCamp()) return;
+  const zoneId = carteZoneSelectionnee;
+  const gate = porteEntreeZone(zoneId);
+  if (!zoneId || !gate || etat.exploZoneEnCours || !zoneBloqueeParPorte(zoneId)) return;
+  const slots = carteExploSlots[zoneId] || [];
+  if (slots.length !== gate.kittyCount || !slots.every(function(k) { return k !== null; })) return;
+  if (new Set(slots).size !== slots.length || slots.some(function(ki) {
+    return !Number.isInteger(ki) || !etat.kittiesData[ki] || kittyIsBusy(ki) || niveauInsuffisantPorteZone(ki, gate);
+  })) return;
+  etat.exploZoneEnCours = { zoneId: zoneId, kittyIndices: slots.slice(), porte: gate.type, startTs: Date.now(), duree: gate.duration };
+  carteDirty = true;
+  exploTabDirty = true;
+  sauvegarder(); rendu();
+}
+
+// Idempotent: the run is consumed first, so a repeated completion signal finds
+// nothing to finish. A gate removed from the catalogue only frees its Cats.
+function terminerDeblayageZone(mission) {
+  const zoneId = mission.zoneId;
+  etat.exploZoneEnCours = null;
+  if (!Array.isArray(etat.portesZonesOuvertes)) etat.portesZonesOuvertes = [];
+  if (porteEntreeZone(zoneId) && !etat.portesZonesOuvertes.includes(zoneId)) etat.portesZonesOuvertes.push(zoneId);
+  const zone = zoneParId(zoneId);
+  if (zone) carteExploSlots[zoneId] = new Array(zone.slots).fill(null);
+  carteDirty = true;
+  exploTabDirty = true;
+  afficherNotification("The Junk is cleared. The zone can now be explored.");
+  ajouterLog("event", "Junk cleared" + (zone ? " at " + zone.nom : "") + ". The zone can now be explored.");
 }
 
 function kittyDisponiblePourNouvelleMission(kittyIndex) {
@@ -11891,6 +12147,18 @@ function applyPerkCatFood(table, kittyIndex) {
   });
 }
 
+// Ticket #365: effects that belong to one reward item. Granting, notification
+// and log are generic and come from the ITEMS entry.
+const EFFETS_RECOMPENSE_OBJET = Object.freeze({
+  schoolGuide: function() {
+    if (!storyEstVue("story6aVue")) {
+      marquerStoryVue("story6aVue");
+      afficherModal("ecran-story-6a");
+      renduStories();
+    }
+  }
+});
+
 function appliquerRecompense(recompenseId, recompenseQty) {
   const resource = resourceApi.definition(recompenseId);
   if (resource && resource.storageMode !== "recipe-slot") {
@@ -11903,100 +12171,33 @@ function appliquerRecompense(recompenseId, recompenseQty) {
     }
     return;
   }
-  if (recompenseId === "workshopPlans") {
-    if (!etat.itemsAcquis.includes(recompenseId)) {
-      etat.itemsAcquis.push(recompenseId);
-      inventaireDirty = true;
-      afficherNotification("Starter Workshop Plans obtained! Study the bundle with Bernardo in your Bag.");
-      ajouterLog("unlock", "Starter Workshop Plans added to your Bag. No finished equipment received.");
-    }
+  const item = Object.prototype.hasOwnProperty.call(ITEMS, recompenseId) ? ITEMS[recompenseId] : null;
+  if (item) {
+    accorderObjetRecompense(recompenseId, item);
     return;
   }
-  if (recompenseId === "compass") {
-    if (!etat.itemsAcquis.includes("compass")) {
-      etat.itemsAcquis.push("compass");
-      inventaireDirty = true;
-      afficherNotification("Compass obtained! A path beyond the neighbourhood may be opening.");
-      ajouterLog("unlock", "Compass added to your Inventory.");
-    }
+  if (recompenseId === null || recompenseId === undefined || UNLOCK_REWARD_IDS.includes(recompenseId)) return;
+  signalerRecompenseInconnue(recompenseId);
+}
+
+function accorderObjetRecompense(itemId, item) {
+  const nouveau = !etat.itemsAcquis.includes(itemId);
+  if (nouveau) {
+    etat.itemsAcquis.push(itemId);
+    inventaireDirty = true;
   }
-  if (recompenseId === "schoolGuide") {
-    if (!etat.itemsAcquis.includes("schoolGuide")) {
-      etat.itemsAcquis.push("schoolGuide");
-      inventaireDirty = true;
-    }
-    afficherNotification("School Guide obtained! Check your Inventory.");
-    ajouterLog("unlock", "School Guide added to your Inventory.");
-    if (!storyEstVue("story6aVue")) {
-      marquerStoryVue("story6aVue");
-      afficherModal("ecran-story-6a");
-      renduStories();
-    }
+  if (nouveau || !item.rewardNoticeOnce) {
+    afficherNotification(item.rewardNotification || item.nom + " obtained! Check your Inventory.");
+    ajouterLog("unlock", item.rewardLog || item.nom + " added to your Inventory.");
   }
-  if (recompenseId === "fishingGuide") {
-    if (!etat.itemsAcquis.includes("fishingGuide")) {
-      etat.itemsAcquis.push("fishingGuide");
-      inventaireDirty = true;
-    }
-    afficherNotification("Fishing Guide obtained! Check your Inventory.");
-    ajouterLog("unlock", "Fishing Guide for Dummies added to your Inventory.");
-  }
-  if (recompenseId === "constructionPlan") {
-    if (!etat.itemsAcquis.includes("constructionPlan")) {
-      etat.itemsAcquis.push("constructionPlan");
-      inventaireDirty = true;
-    }
-    afficherNotification("Construction Plan obtained! Check your Inventory.");
-    ajouterLog("unlock", "Construction Plan added to your Inventory.");
-  }
-  if (recompenseId === "stoneGuide") {
-    if (!etat.itemsAcquis.includes("stoneGuide")) {
-      etat.itemsAcquis.push("stoneGuide");
-      inventaireDirty = true;
-    }
-    afficherNotification("Stone Craft Guide obtained! Check your Inventory.");
-    ajouterLog("unlock", "Stone Craft Guide added to your Inventory.");
-  }
-  if (recompenseId === "seminarGuide") {
-    if (!etat.itemsAcquis.includes("seminarGuide")) {
-      etat.itemsAcquis.push("seminarGuide");
-      inventaireDirty = true;
-    }
-    afficherNotification("Corporate Seminar Booklet obtained! Check your Inventory.");
-    ajouterLog("unlock", "Corporate Seminar Booklet added to your Inventory.");
-  }
-  if (recompenseId === "dailyPurpose") {
-    if (!etat.itemsAcquis.includes("dailyPurpose")) {
-      etat.itemsAcquis.push("dailyPurpose");
-      inventaireDirty = true;
-    }
-    afficherNotification("The Daily Purpose obtained! Check your Inventory.");
-    ajouterLog("unlock", "The Daily Purpose added to your Inventory.");
-  }
-  if (recompenseId === "engineerGuide") {
-    if (!etat.itemsAcquis.includes("engineerGuide")) {
-      etat.itemsAcquis.push("engineerGuide");
-      inventaireDirty = true;
-    }
-    afficherNotification("The Engineer's Path obtained! Check your Inventory.");
-    ajouterLog("unlock", "The Engineer's Path added to your Inventory.");
-  }
-  if (recompenseId === "teamworkGuide") {
-    if (!etat.itemsAcquis.includes("teamworkGuide")) {
-      etat.itemsAcquis.push("teamworkGuide");
-      inventaireDirty = true;
-    }
-    afficherNotification("The Teamwork Advantage obtained! Check your Inventory.");
-    ajouterLog("unlock", "The Teamwork Advantage added to your Inventory.");
-  }
-  if (recompenseId === "sturdyHousePlans") {
-    if (!etat.itemsAcquis.includes("sturdyHousePlans")) {
-      etat.itemsAcquis.push("sturdyHousePlans");
-      inventaireDirty = true;
-    }
-    afficherNotification("Sturdy House Plans obtained! Check your Inventory.");
-    ajouterLog("unlock", "Sturdy House Plans added to your Inventory.");
-  }
+  const effet = EFFETS_RECOMPENSE_OBJET[itemId];
+  if (effet) effet();
+}
+
+// An unknown reward id is a content error, never a silent no-op.
+function signalerRecompenseInconnue(recompenseId) {
+  console.error("Exploration reward references an unknown resource or item.", recompenseId);
+  if (DEV_MODE) afficherNotification("DEV: unknown reward id \"" + recompenseId + "\" was not granted.");
 }
 
 // ════════════════════════════════════════════════════════════
@@ -13225,7 +13426,7 @@ function itemsConnusParCategorieInventaire() {
   if (etat.learningEnCours && etat.learningEnCours.itemId) itemIds.add(etat.learningEnCours.itemId);
   const groups = { books: [], blueprints: [], unique: [], equipment: [] };
   groups.equipment = Object.keys(CatInc.equipment.definitions()).filter(function(id) {
-    return (id === "reinforcedDaggers" ? CatInc.combat.learned(etat) : etat.itemsAppris.includes("workshopPlans")) || CatInc.equipment.stock(etat, id) > 0
+    return (id === "reinforcedDaggers" ? CatInc.combat.cleared(etat, "hollowTree") : etat.itemsAppris.includes("workshopPlans")) || CatInc.equipment.stock(etat, id) > 0
       || etat.kittiesData.some(function(kitty) { return Object.values(kitty.equipment || {}).includes(id); });
   });
   itemIds.forEach(function(itemId) {
@@ -13631,7 +13832,7 @@ const JOB_CENTER_JOB_INFO = Object.freeze({
   fighter: {
     description: "Learns to fight with daggers and leather protection.",
     impact: "Combat · One Fighter in the gang",
-    bonus: "Starts at Combat Level 1. Camp levels and food XP do not increase Combat Level."
+    bonus: "Permanent. Fights only, with one level: Combat Level 1 to start. Their Camp XP becomes Whiskers of Wisdom."
   },
   "camp-engineer": {
     description: "Improves the gang's passive AFK systems.",
@@ -13991,6 +14192,17 @@ function terminerFormation() {
   sauvegarder(); rendu(); renduManagement();
 }
 
+// Becoming a Fighter is permanent (#401): say so, with the Whiskers the Cat's
+// XP will become, before training starts and again before it completes.
+function avisFighterDefinitifHtml(kitty) {
+  const whiskers = kitty ? whiskersPourXp(xpCampTotaleChat(kitty)) : 0;
+  const nom = kitty ? echapperAttributHtml(kitty.nom) : "This Cat";
+  return '<p class="explo-description jc-fighter-permanent">Becoming a Fighter is permanent. ' + nom
+    + ' will only fight: no more Camp work, Work slots or exploration, and one level, their Combat Level.'
+    + (whiskers > 0 ? ' Their XP becomes ' + whiskers + ' ' + (whiskers === 1 ? 'Whisker' : 'Whiskers')
+      + ' of Wisdom for the other Cats.' : '') + '</p>';
+}
+
 function validerFormation() {
   if (!etat.formationTermineeEnAttente) return false;
   const formationValidee = etat.formationTermineeEnAttente;
@@ -14004,9 +14216,16 @@ function validerFormation() {
   const managerValide = estMetierManager({ metier: formationValidee.metier });
   kitty.metier = formationValidee.metier;
   if (m.combat && !kitty.combatProgress) kitty.combatProgress = { level: 1, xp: 0 };
+  const whiskers = m.combat ? convertirXpCampFighter(kitty) : 0;
   etat.formationTermineeEnAttente = null;
   afficherNotification(kitty.nom + " is now a " + m.nom + "!");
   ajouterLog("unlock", kitty.nom + " trained as " + m.nom + ".");
+  if (whiskers > 0) {
+    ajouterLog("event", kitty.nom + "'s experience became " + whiskers + " "
+      + (whiskers === 1 ? "Whisker" : "Whiskers") + " of Wisdom.");
+    inventaireDirty = true;
+    mettreDialogueRapideCampEnFile("whiskerOfWisdom");
+  }
   jouerSonPetitSucces();
   if (formationValidee.metier === "explorator") {
     afficherNotification("Exploration map unlocked!");
@@ -14637,6 +14856,7 @@ function renduJobCenter(u) {
       html += '<span class="jc-slot-nom">' + echapperAttributHtml(kitty ? kitty.nom : "?") + '</span>';
       html += '<span class="jc-slot-metier">' + (m ? m.nom : f.metier) + ' learned!</span>';
       html += '</div></div>';
+      if (m && m.combat && kitty) html += avisFighterDefinitifHtml(kitty);
       html += '<button type="button" class="btn-jc-validate" onclick="validerFormation()">' + CHECK_ICON + ' Complete training</button>';
       html += '</div>';
     } else if (etat.formationEnCours) {
@@ -14716,6 +14936,9 @@ function renduJobCenter(u) {
 
       const peutLancer = jcFormationKittySelectionne !== null && jcMetierSelectionne !== null &&
         (!premierExploratorRequis || jcMetierSelectionne === "explorator");
+      if (METIERS[jcMetierSelectionne]?.combat) {
+        html += avisFighterDefinitifHtml(jcFormationKittySelectionne !== null ? etat.kittiesData[jcFormationKittySelectionne] : null);
+      }
     html += '<button class="btn-jc-train"' + (peutLancer ? '' : ' disabled') + ' onclick="lancerFormation()">' + interfaceIconHtml("hourglass") + ' Train (1h)</button>';
     }
 
@@ -14767,6 +14990,7 @@ function terminerSequence() {
   const nom = nomProchainChat();
   const metierInitial = saveCore.permanentSpecialistRoleForName(nom);
   etat.kittiesData.push({ nom: nom, metier: metierInitial, niveau: 0, xp: 0, tier: 0, managerMult: 1.5, catchTs: Date.now(), visage: visage, jobNiveau: 0 });
+  if (campPrototypeRestaurationAutoritaire) normaliserHousingAssignmentsCamp();
   const faceId = idVisageChatLivePourSource(visage);
   if (!estNomChatUnique(nom) && faceId && !etat.randomCatFaceRotationUsedIds.includes(faceId)) {
     etat.randomCatFaceRotationUsedIds.push(faceId);
@@ -15228,7 +15452,7 @@ function tick() {
   }
 
   appliquerManualFocusCamp(TICK_DT);
-  avancerAffrontementArbre(vitesse * TICK_DT);
+  avancerRencontresCombat(vitesse * TICK_DT);
   avancerEntrainementCombat(vitesse * TICK_DT);
 
   // Check learning completion
@@ -15481,7 +15705,7 @@ function appliquerProgressionHorsLigne() {
 
   const progressionAfk = calculerProgressionHorsLigne(ecouleReelMs);
   const dtSimTotal = progressionAfk.dureeSimuleeSec;
-  avancerAffrontementArbre(dtSimTotal);
+  avancerRencontresCombat(dtSimTotal);
   avancerEntrainementCombat(dtSimTotal);
   // Timestamp-owned timers must discard the complete part of the wall-clock
   // gap that AFK simulation did not authorize, including time beyond the cap.
@@ -17819,20 +18043,27 @@ function constructionBalanceCampPrototype(typeId, stateField) {
     stateField: stateField
   });
 }
-const CAMP_BUILDING_CONSTRUCTION_CONFIG = Object.freeze({
-  forge: constructionBalanceCampPrototype("forge", null),
-  foundry: constructionBalanceCampPrototype("foundry", null),
-  tannery: constructionBalanceCampPrototype("tannery", null),
-  operationsTable: constructionBalanceCampPrototype("operationsTable", null),
-  jobCenter: constructionBalanceCampPrototype("jobCenter", "jobCenterConstruit"),
-  laboratory: constructionBalanceCampPrototype("laboratory", "laboratoryConstruit"),
-  storage: constructionBalanceCampPrototype("storage", null),
-  marketStall: constructionBalanceCampPrototype("marketStall", null),
-  nayaSInn: constructionBalanceCampPrototype("nayaSInn", null),
-  smallFountain: constructionBalanceCampPrototype("smallFountain", null),
-  cardboardLitterbox: constructionBalanceCampPrototype("cardboardLitterbox", null),
-  stoneStorageShed: constructionBalanceCampPrototype("stoneStorageShed", null)
+// Unique buildings keep their own state field; every other catalogue building,
+// workshop or decoration built through the normal path is derived below.
+const CAMP_BUILDING_STATE_FIELDS = Object.freeze({
+  jobCenter: "jobCenterConstruit",
+  laboratory: "laboratoryConstruit"
 });
+const CAMP_CONSTRUCTED_CATALOG_CATEGORIES = Object.freeze(["building", "production-building", "decoration"]);
+function typeCampConstructibleCatalogue(typeId) {
+  const definition = definitionGameplayCamp(typeId);
+  return Boolean(definition && CAMP_CONSTRUCTED_CATALOG_CATEGORIES.includes(definition.category)
+    && definition.build && definition.build.entryMode === "build");
+}
+const CAMP_BUILDING_CONSTRUCTION_CONFIG = Object.freeze(Object.keys(
+  campGameplayData && campGameplayData.definitions || {}
+).filter(typeCampConstructibleCatalogue).reduce(function(config, typeId) {
+  config[typeId] = constructionBalanceCampPrototype(typeId, CAMP_BUILDING_STATE_FIELDS[typeId] || null);
+  return config;
+}, {
+  // Repaired in place; kept as a key so its unique placement rule still applies.
+  operationsTable: constructionBalanceCampPrototype("operationsTable", null)
+}));
 const CAMP_HOUSE_CONSTRUCTION_DURATIONS = Object.freeze({
   cardboardBox: definitionGameplayCamp("cardboardBox").build.durationSeconds
 });
@@ -18023,6 +18254,8 @@ let campPrototypeMessage = "";
 let campPrototypeAppuiProlongeTimer = null;
 let campPrototypePincement = null;
 let campPrototypeConnexionsCache = null;
+let campPrototypeBatimentsAReplacerCache = null;
+let campPrototypeBatimentsAReplacerAnnonces = "";
 const campPrototypeAssetsRotationPrecharges = new Map();
 const CAMP_GARDEN_ACCESS_DEFINITIONS = Object.freeze(
   (templateCampActif().territoryAccessSites || []).reduce(function(definitions, authored) {
@@ -18171,6 +18404,7 @@ function reconcilierUniqueItemsCampCharges() {
         return item.uid === keepUid
           || !(item.uniqueItemId === uniqueItemId || item.type === definition.runtimeTypeId);
       });
+      invaliderConnexionsCampPrototype();
       changed = true;
     }
     const grant = definition.grant;
@@ -18711,16 +18945,13 @@ function devisConstructionBatimentCamp(typeId) {
 }
 
 function contenuBatimentCampDebloque(typeId) {
-  if (["foundry", "tannery", "forge"].includes(typeId)) return conditionGameplayCampDebloquee(typeId);
   if (typeId === "operationsTable") return operationsTableDebloquee();
   if (typeId === "jobCenter") return jobCenterDebloquee();
   if (typeId === "laboratory") return laboratoryDebloquee();
-  if (typeId === "storage") return Boolean(DEV_MODE || conditionGameplayCampDebloquee(typeId));
-  if (typeId === "marketStall" || typeId === "nayaSInn" || typeId === "smallFountain" || typeId === "cardboardLitterbox"
-      || typeId === "stoneStorageShed") {
-    return Boolean(DEV_MODE || conditionGameplayCampDebloquee(typeId));
-  }
-  return false;
+  if (!typeCampConstructibleCatalogue(typeId)) return false;
+  // Workshops follow their catalogue unlock even in debug; the rest open in debug.
+  if (definitionGameplayCamp(typeId).category === "production-building") return conditionGameplayCampDebloquee(typeId);
+  return Boolean(DEV_MODE || conditionGameplayCampDebloquee(typeId));
 }
 
 function batimentCampDejaPossede(typeId) {
@@ -19148,12 +19379,16 @@ function categorieCampPrototypeAccessible(categorie) {
   return categorie === "house"
     || (categorie === "unique-item" && Object.keys(CAMP_UNIQUE_ITEM_DEFINITIONS).some(uniqueItemCampPossede))
     || (categorie === "building" && batimentCampDisponiblePlacement())
-    || (categorie === "decoration" && Object.keys(CAMP_BUILDING_CONSTRUCTION_CONFIG).some(function(typeId) {
-      const type = typeCampPrototype(typeId);
-      return type && type.category === "decoration" && batimentCampDisponiblePlacement(typeId);
-    }))
+    || (categorie === "decoration" && decorationCampDisponiblePlacement())
     || (categorie === "road" && appealCampDebloque())
     || (DEV_MODE && ["building", "decoration", "road", "fence", "junk", "terrain", "dev-library"].includes(categorie));
+}
+
+function decorationCampDisponiblePlacement() {
+  return Object.keys(CAMP_BUILDING_CONSTRUCTION_CONFIG).some(function(typeId) {
+    const type = typeCampPrototype(typeId);
+    return type && type.category === "decoration" && batimentCampDisponiblePlacement(typeId);
+  });
 }
 
 function batimentWorkRecupereDisponible(typeId) {
@@ -19204,7 +19439,20 @@ function typeCampPrototypeModifiable(typeId) {
 
 function invaliderConnexionsCampPrototype() {
   campPrototypeConnexionsCache = null;
+  campPrototypeBatimentsAReplacerCache = null;
   invaliderMetriquesDeriveesCamp();
+}
+
+// Ticket #396: items whose saved place no longer fits, derived from the
+// layout and the current catalogs; never persisted.
+function batimentsAReplacerCampPrototype() {
+  if (!campPrototypeBatimentsAReplacerCache) {
+    campPrototypeBatimentsAReplacerCache = campPrototypeApi.diagnostiquerPlacementsLayout(
+      campPrototypeLayout,
+      campPrototypeTerrain
+    );
+  }
+  return campPrototypeBatimentsAReplacerCache;
 }
 
 function layoutCampAvecReservations(layout) {
@@ -20261,6 +20509,7 @@ function definirMessageCampPrototype(message) {
 
 function sauvegarderCampPrototype() {
   invaliderConnexionsCampPrototype();
+  if (campPrototypeRestaurationAutoritaire) normaliserHousingAssignmentsCamp();
   synchroniserEtatCampDepuisPrototype();
   sauvegarder();
 }
@@ -20279,7 +20528,6 @@ function chargerCampPrototype() {
   let cloturesBrutes = Array.isArray(camp.fences) ? camp.fences : [];
   let terrainBrut = camp.terrain;
   let demolitionsBrutes = Array.isArray(camp.demolitions) ? camp.demolitions : [];
-  let adapterAncienLayout = false;
   let migrationPrototype = camp.prototypeMigrationVersion < 1;
   let migrationOrientationCatchen = camp.prototypeMigrationVersion < 2;
   try {
@@ -20304,7 +20552,6 @@ function chargerCampPrototype() {
       if (brut !== null) dispositionBrute = JSON.parse(brut);
       if (terrainStocke !== null) terrainBrut = JSON.parse(terrainStocke);
       if (demolitionsStockees !== null) demolitionsBrutes = JSON.parse(demolitionsStockees);
-      adapterAncienLayout = brut !== null && terrainCourant === null;
     }
     if (migrationOrientationCatchen) {
       dispositionBrute = migrerOrientationCatchenInitialeCampPrototype(dispositionBrute);
@@ -20312,19 +20559,26 @@ function chargerCampPrototype() {
     campPrototypeTerrain = campPrototypeApi.normaliserTerrain(
       terrainBrut
     );
-    const dispositionSansTerrain = campPrototypeApi.normaliserLayout(
+    // Ticket #396: no item is dropped for its placement; an item that no
+    // longer fits is kept and derived by batimentsAReplacerCampPrototype().
+    // Only items that fit the grid and overlap nothing feed the historical
+    // terrain adaptation, so a building to move never earns land.
+    campPrototypeLayout = campPrototypeApi.normaliserLayout(
       assurerBatimentsInitiauxCampPrototype(dispositionBrute)
     );
-    if ((adapterAncienLayout || dispositionSansTerrain.length > 0) && dispositionSansTerrain.length > 0) {
+    const horsGrilleOuChevauchants = new Set(
+      campPrototypeApi.diagnostiquerPlacementsLayout(campPrototypeLayout, null)
+        .map(function(entree) { return entree.uid; })
+    );
+    const dispositionAdaptable = campPrototypeLayout.filter(function(item) {
+      return !horsGrilleOuChevauchants.has(item.uid);
+    });
+    if (dispositionAdaptable.length > 0) {
       campPrototypeTerrain = campPrototypeApi.adapterTerrainAuLayout(
         campPrototypeTerrain,
-        dispositionSansTerrain
+        dispositionAdaptable
       );
     }
-    campPrototypeLayout = campPrototypeApi.normaliserLayout(
-      dispositionSansTerrain,
-      campPrototypeTerrain
-    );
     campPrototypeClotures = normaliserCloturesCampPrototype(cloturesBrutes);
     campPrototypeDemolitions = Array.isArray(demolitionsBrutes)
       ? demolitionsBrutes.map(function(demolition) { return Object.assign({}, demolition); })
@@ -20380,9 +20634,17 @@ function chargerCampPrototype() {
   }
   const uniqueItemsChanged = reconcilierUniqueItemsCampCharges();
   synchroniserEtatCampDepuisPrototype();
+  // A save from this game already holds settled housing; only a save made
+  // while the Camp screen decided it can change here (ticket #419).
+  invaliderConnexionsCampPrototype();
+  const housingChanged = normaliserHousingAssignmentsCamp();
+  // No play path starts an arrival at three Cats before the Sawmill; only an
+  // older save can hold one, so it is cancelled here, not by the header.
+  const arriveeChatQuatreAnnulee = annulerArriveeChatQuatreAvantSawmill();
   if (migrationPrototype || migrationOrientationCatchen || groundRewardsAnchorsChanged
       || groundRewardTutorialChanged || sawmillTutorialChanged || firstBoxTutorialChanged
-      || firstBoxPathDialogueChanged || uniqueItemsChanged) {
+      || firstBoxPathDialogueChanged || uniqueItemsChanged || housingChanged
+      || arriveeChatQuatreAnnulee) {
     sauvegarder();
   }
   if (migrationPrototype) {
@@ -21701,7 +21963,14 @@ function nomRoleChaton(kitty) {
 
 function libelleProfessionNiveauKitty(kitty) {
   const profession = kitty && kitty.metier ? nomRoleChaton(kitty) : "Stray Cat";
-  return profession + " · Lvl. " + (Number(kitty && kitty.niveau) || 0);
+  return profession + " · " + libelleNiveauKitty(kitty);
+}
+
+// A Fighter's only level is their Combat Level (#401).
+function libelleNiveauKitty(kitty) {
+  return estCombattantDedie(kitty)
+    ? "Combat Lvl. " + (kitty.combatProgress ? kitty.combatProgress.level : 1)
+    : "Lvl. " + (Number(kitty && kitty.niveau) || 0);
 }
 
 function carteSlotMaisonCamp(item, slotIdx, kittyIndex) {
@@ -24820,7 +25089,12 @@ function renduModalAllocationMaisonCamp() {
   if (!item || !type || !contenu) return;
   afficherTitreModalAffectationChat("camp-house-allocation-modal-title");
   const resume = document.getElementById("camp-house-allocation-modal-summary");
-  if (resume) resume.textContent = "Housing does not interrupt their current activity.";
+  // A resting Fighter keeps their house until the convalescence ends (#401).
+  const occupantResting = campPrototypeAllocationHouseOccupantIndex !== null
+    && kittyEnConvalescence(campPrototypeAllocationHouseOccupantIndex);
+  if (resume) resume.textContent = occupantResting
+    ? etat.kittiesData[campPrototypeAllocationHouseOccupantIndex].nom + " is resting here and cannot move until recovered."
+    : "Housing does not interrupt their current activity.";
   const assignments = housingAssignmentsCamp();
   contenu.innerHTML = "";
   candidatsKittyAffectation(function(kitty) {
@@ -24836,7 +25110,7 @@ function renduModalAllocationMaisonCamp() {
     const status = selected
       ? "In this slot · " + activity
       : (assignedElsewhere ? "Housed elsewhere · " + activity : activity);
-    const disabled = selected;
+    const disabled = selected || occupantResting || kittyEnConvalescence(kittyIndex);
     const row = document.createElement("div");
     row.className = "camp-demolition-kitty cat-assignment-row" + (disabled ? " camp-demolition-kitty-disabled" : "");
     if (!disabled) {
@@ -24870,11 +25144,12 @@ function allouerChatMaisonCamp(kittyIndex) {
   const type = item && typeCampPrototype(item.type);
   const kitty = etat.kittiesData[kittyIndex];
   if (!item || !type || type.category !== "house" || !kitty
-      || estBernardoSuperviseur(kitty)) return false;
+      || estBernardoSuperviseur(kitty) || kittyEnConvalescence(kittyIndex)) return false;
   const assignments = housingAssignmentsCamp();
   const occupantIndex = campPrototypeAllocationHouseOccupantIndex;
   const occupantStillHere = occupantIndex !== null
     && assignments[String(occupantIndex)] === houseUid;
+  if (occupantStillHere && kittyEnConvalescence(occupantIndex)) return false;
   const occupants = occupantsMaisonCampParSlot(houseUid, capaciteMaisonCampHousing(item)).filter(function(index) {
     return index !== null;
   });
@@ -26654,12 +26929,14 @@ function positionnerActionsPlacementCampPrototype(typeId, x, y, rotation, tier) 
 }
 
 function categorieDockCampPrototypeVisible(categorie) {
-  if (categorie === "house") return maisonCampDebloquee("cardboardBox");
+  if (categorie === "house") {
+    return Object.keys(campPrototypeApi.ITEM_TYPES).some(maisonCampDebloquee);
+  }
   if (categorie === "unique-item") {
     return Object.keys(CAMP_UNIQUE_ITEM_DEFINITIONS).some(uniqueItemCampPossede);
   }
   if (categorie === "building") return batimentCampDisponiblePlacement() || DEV_MODE;
-  if (categorie === "decoration") return batimentCampDisponiblePlacement("smallFountain") || DEV_MODE;
+  if (categorie === "decoration") return decorationCampDisponiblePlacement() || DEV_MODE;
   if (categorie === "road") {
     const levelAuthored = niveauDeblocageAssetCamp(assetIdPourTypeCamp("road")) !== null;
     return DEV_MODE || (levelAuthored ? contenuCampDebloqueParNiveau("road") : appealCampDebloque());
@@ -27266,11 +27543,12 @@ function basculerAlerteBatimentsBloquesCampPrototype(event) {
   return ouvrir;
 }
 
-function batimentsBloquesCampPrototype(evaluation) {
+function batimentsBloquesCampPrototype(evaluation, uidsAReplacer) {
   const connexions = evaluation && evaluation.byItem ? evaluation.byItem : {};
   return campPrototypeLayout.map(function(item) {
     const type = typeCampPrototype(item.type);
     const connexion = connexions[item.uid];
+    if (uidsAReplacer && uidsAReplacer.has(item.uid)) return null;
     if (!type || !accesCampPrototype(type, item.tier || 1) || !connexion || connexion.active) return null;
     if (definitionReparationCamp(item.type) && !batimentCampRepare(item.type)) return null;
     const placement = placementCampPrototypePourItem(item.uid);
@@ -27289,20 +27567,38 @@ function actualiserAlerteBatimentsBloquesCampPrototype(evaluation) {
   const panneau = document.getElementById("camp-prototype-blocked-alert-panel");
   const titre = document.getElementById("camp-prototype-blocked-alert-title");
   const liste = document.getElementById("camp-prototype-blocked-alert-list");
+  const titreAReplacer = document.getElementById("camp-prototype-move-alert-title");
+  const listeAReplacer = document.getElementById("camp-prototype-move-alert-list");
   if (!alerte || !bouton || !panneau || !titre || !liste) return;
-  const bloques = batimentsBloquesCampPrototype(evaluation);
-  alerte.hidden = bloques.length === 0;
-  if (bloques.length === 0) {
+  const aReplacer = batimentsAReplacerCampPrototype().map(function(diagnostic) {
+    return itemCampPrototype(diagnostic.uid);
+  }).filter(Boolean);
+  const uidsAReplacer = new Set(aReplacer.map(function(item) { return item.uid; }));
+  const bloques = batimentsBloquesCampPrototype(evaluation, uidsAReplacer);
+  alerte.hidden = bloques.length === 0 && aReplacer.length === 0;
+  actualiserListeBatimentsAReplacerCampPrototype(titreAReplacer, listeAReplacer, aReplacer);
+  annoncerBatimentsAReplacerCampPrototype(aReplacer);
+  titre.hidden = bloques.length === 0;
+  liste.hidden = bloques.length === 0;
+  if (alerte.hidden) {
     fermerAlerteBatimentsBloquesCampPrototype();
     liste.innerHTML = "";
     return;
   }
+  const resumeAReplacer = aReplacer.length === 1
+    ? "1 building to move"
+    : aReplacer.length + " buildings to move";
   const resume = bloques.length === 1
     ? "1 blocked building"
     : bloques.length + " blocked buildings";
-  bouton.setAttribute("aria-label", "Show " + resume);
-  bouton.title = resume;
+  const resumeAlerte = [
+    aReplacer.length > 0 ? resumeAReplacer : "",
+    bloques.length > 0 ? resume : ""
+  ].filter(Boolean).join(", ");
+  bouton.setAttribute("aria-label", "Show " + resumeAlerte);
+  bouton.title = resumeAlerte;
   titre.textContent = resume;
+  if (titreAReplacer) titreAReplacer.textContent = resumeAReplacer;
   liste.innerHTML = "";
   bloques.forEach(function(batiment) {
     const entree = document.createElement("li");
@@ -27314,6 +27610,102 @@ function actualiserAlerteBatimentsBloquesCampPrototype(evaluation) {
     entree.appendChild(position);
     liste.appendChild(entree);
   });
+}
+
+function actualiserListeBatimentsAReplacerCampPrototype(titre, liste, items) {
+  if (!titre || !liste) return;
+  titre.hidden = items.length === 0;
+  liste.hidden = items.length === 0;
+  liste.innerHTML = "";
+  items.forEach(function(item) {
+    const type = typeCampPrototype(item.type);
+    const entree = document.createElement("li");
+    const nom = document.createElement("strong");
+    const position = document.createElement("span");
+    nom.textContent = type ? type.label : item.type;
+    position.textContent = "Column " + (item.x + 1) + ", row " + (item.y + 1);
+    entree.appendChild(nom);
+    entree.appendChild(position);
+    if (typeCampPrototypeModifiable(item.type)) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "btn-unaffect-all";
+      action.textContent = "Move";
+      action.setAttribute("aria-label", "Move " + nom.textContent);
+      action.addEventListener("click", function(event) {
+        event.stopPropagation();
+        deplacerBatimentAReplacerCampPrototype(item.uid);
+      });
+      entree.appendChild(action);
+    }
+    liste.appendChild(entree);
+  });
+}
+
+// Opens the Camp alert once when a building to move first shows up while the
+// Camp is on screen. Deferred to the next frame so the click that opened the
+// Camp cannot close it again through the alert's outside-click handler.
+function annoncerBatimentsAReplacerCampPrototype(items) {
+  const uids = items.map(function(item) { return item.uid; });
+  if (uids.length === 0) {
+    campPrototypeBatimentsAReplacerAnnonces = "";
+    return;
+  }
+  if ((document.body.dataset.ongletActif || "") !== "camp" || campPrototypeModeEdition) return;
+  const dejaAnnonces = new Set(campPrototypeBatimentsAReplacerAnnonces.split("|"));
+  const nouveau = uids.some(function(uid) { return !dejaAnnonces.has(uid); });
+  campPrototypeBatimentsAReplacerAnnonces = uids.join("|");
+  if (!nouveau) return;
+  requestAnimationFrame(function() {
+    const alerte = document.getElementById("camp-prototype-blocked-alert");
+    const bouton = document.getElementById("camp-prototype-blocked-alert-toggle");
+    const panneau = document.getElementById("camp-prototype-blocked-alert-panel");
+    if (!alerte || alerte.hidden || !bouton || !panneau || campPrototypeModeEdition) return;
+    panneau.hidden = false;
+    bouton.setAttribute("aria-expanded", "true");
+  });
+}
+
+// Starts the existing transactional move of an item that no longer fits:
+// Confirm needs a valid place, Cancel restores the exact saved state.
+function deplacerBatimentAReplacerCampPrototype(uid) {
+  const item = itemCampPrototype(uid);
+  const type = item && typeCampPrototype(item.type);
+  if (!item || !type || !typeCampPrototypeModifiable(item.type)) return false;
+  if (tacheCampPourItem(item)) {
+    jouerSonRefus();
+    afficherNotification(type.label
+      + " cannot be moved while its Camp action is active or awaiting validation.");
+    return false;
+  }
+  if (campPrototypePlacementEnCours) {
+    jouerSonRefus();
+    afficherNotification("Confirm or cancel the current placement first.");
+    return false;
+  }
+  fermerAlerteBatimentsBloquesCampPrototype();
+  fermerMenuInteractionCampPrototype();
+  campPrototypeModeEdition = true;
+  campPrototypeCategorieOuverte = null;
+  campPrototypeSelectionUid = uid;
+  campPrototypeTypeAPlacer = null;
+  campPrototypeRotationAPlacer = 0;
+  campPrototypeGommeRoutes = false;
+  campPrototypeGommeClotures = false;
+  commencerPlacementExistantCampPrototype(item);
+  renduCampPrototype();
+  requestAnimationFrame(function() {
+    const dimensions = dimensionsCampPrototype(item.type, item.rotation, item.tier);
+    const largeur = dimensions ? dimensions.width : 1;
+    const hauteur = dimensions ? dimensions.height : 1;
+    centrerCameraCampPrototype(
+      Math.max(0, Math.min(campPrototypeApi.GRID_WIDTH, item.x + largeur / 2)),
+      Math.max(0, Math.min(campPrototypeApi.GRID_HEIGHT, item.y + hauteur / 2))
+    );
+    const cible = document.querySelector('[data-camp-uid="' + uid + '"]');
+    if (cible) cible.focus();
+  });
+  return true;
 }
 
 function directionAccesCampPrototype(cellule, cellulesOccupees) {
@@ -27911,9 +28303,6 @@ function rendreItemsCampPrototype(presencesCamp) {
 
 function renduCampPrototype() {
   if (!DEV_MODE && !campDebloque()) return;
-  if (firstBoxTutorialReconciliation()) sauvegarder();
-  if (firstBoxPathDialogueReconciliation()) sauvegarder();
-  if (normaliserHousingAssignmentsCamp()) sauvegarderCampPrototype();
   document.body.classList.toggle("camp-cat-icons-hidden", etat.hideCampCatIcons === true);
   ecrireTexte(domParId("val-chatons"), etat.chatons);
   actualiserAffichageProfilCamp();
@@ -31087,10 +31476,21 @@ function birdPresentCamp() {
   return _birdPresentCamp === true;
 }
 
+// A recurring Bird has arrived once its saved arrival time is reached. That
+// time stays in `birdNextSpawnTs` while the Bird waits on the Garden Tree, so
+// the save keeps the waiting Bird; its departure consumes it (ticket #421).
+function oiseauRecurrentArrive(maintenant) {
+  return etat.birdPremiereReussie === true && Number.isFinite(etat.birdNextSpawnTs)
+    && etat.birdNextSpawnTs > 0 && maintenant >= etat.birdNextSpawnTs;
+}
+
 function definirPresenceOiseauCamp(present) {
   const suivante = Boolean(present);
   const changee = _birdPresentCamp !== suivante;
   _birdPresentCamp = suivante;
+  // The Bird leaves (caught, missed, skipped or out of reach): the next one
+  // is rolled from an empty schedule, as before ticket #421.
+  if (changee && !suivante && oiseauRecurrentArrive(Date.now())) etat.birdNextSpawnTs = 0;
   if (changee) actualiserAnimationsConditionnellesCampPrototype("tree");
   actualiserIndicateursPremierOiseau();
   return changee;
@@ -31208,7 +31608,7 @@ function reconcilierOiseauRecurrent(maintenant, options) {
   }
   if (!catheringDebloquee() || !arbreAccessibleCamp() || presentationOiseauBloquee()) return false;
   if (!montrerOiseau()) return false;
-  etat.birdNextSpawnTs = 0;
+  // The arrival time stays saved while the Bird waits (ticket #421).
   if (_birdTimerId) clearTimeout(_birdTimerId);
   _birdTimerId = null;
   sauvegarder();
@@ -31254,6 +31654,12 @@ function planifierOiseau() {
     _birdTimerId = setTimeout(montrerOiseau, Math.max(0, etat.birdPremierSpawnTs - Date.now()));
     return;
   }
+  // A Bird saved while it waited on the Camp is back on the Garden Tree at
+  // load, even behind a dialog the load opened: a reload does not move it
+  // (ticket #421).
+  if (oiseauRecurrentArrive(Date.now()) && !birdEventActifOuEnAttente() && !miniJeuRuntimeActif()) {
+    montrerOiseau();
+  }
   reconcilierOiseauRecurrent(Date.now(), { rearm: true });
 }
 
@@ -31297,7 +31703,8 @@ function appelerProchainOiseau() {
     return false;
   }
   if (etat.birdPremiereReussie) {
-    etat.birdNextSpawnTs = 0;
+    // The called Bird's arrival time, kept while it waits (ticket #421).
+    etat.birdNextSpawnTs = Date.now();
     sauvegarder();
   }
   return birdPresentCamp();
@@ -31381,6 +31788,10 @@ function clickerBird() {
       etat.birdPremiereReussie = true;
       etat.birdPremierDeclenche = true;
       progressionCamp().workBoostCueDismissed = false;
+    } else if (etat.workBoostFinTs && Date.now() >= etat.workBoostFinTs) {
+      // The Work tip ends with the boost that showed it; the game records it
+      // here, not the resource bar (ticket #419).
+      progressionCamp().workBoostCueDismissed = true;
     }
     etat.birdPityEchecs = 0;
     if (typeof enregistrerOiseauQuotidien === "function") enregistrerOiseauQuotidien();

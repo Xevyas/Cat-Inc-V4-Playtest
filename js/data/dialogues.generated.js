@@ -240,6 +240,10 @@
     {
       "id": "hollowTreeDefeat",
       "text": "Let's train our Fighter to Combat Level 5, craft daggers at the Forge and leather protection at the Tannery, then equip both in Gang."
+    },
+    {
+      "id": "whiskerOfWisdom",
+      "text": "Our new Fighter inspired the whole gang. Everything they learned at the Camp took the shape of Whiskers of Wisdom. Give them to the other Cats like food, and they'll grow stronger."
     }
   ],
   "purrsuasion": {

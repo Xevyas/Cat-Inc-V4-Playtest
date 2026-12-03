@@ -716,6 +716,8 @@
             <div id="camp-prototype-blocked-alert" class="camp-prototype-blocked-alert" hidden>
               <button id="camp-prototype-blocked-alert-toggle" class="camp-prototype-blocked-alert-toggle" type="button" aria-label="Show blocked buildings" aria-expanded="false" aria-controls="camp-prototype-blocked-alert-panel" onclick="basculerAlerteBatimentsBloquesCampPrototype(event)"></button>
               <div id="camp-prototype-blocked-alert-panel" class="camp-prototype-blocked-alert-panel" role="status" hidden>
+                <strong id="camp-prototype-move-alert-title" hidden>Buildings to move</strong>
+                <ul id="camp-prototype-move-alert-list" class="camp-prototype-blocked-alert-list camp-prototype-move-alert-list" hidden></ul>
                 <strong id="camp-prototype-blocked-alert-title">Blocked buildings</strong>
                 <ul id="camp-prototype-blocked-alert-list"></ul>
               </div>
@@ -1003,14 +1005,13 @@
 
   <!-- CONTENU EXPLORATIONS -->
   <div id="contenu-explorations" role="tabpanel" aria-labelledby="onglet-explorations" aria-hidden="true" hidden>
-    <nav class="work-filtres exploration-region-navigation" aria-label="Explore views">
-      <div class="exploration-view-buttons" role="group" aria-label="Explore views">
+    <nav id="exploration-region-navigation" class="work-filtres exploration-region-navigation" aria-label="Explore views" hidden>
+      <div id="exploration-view-buttons" class="exploration-view-buttons" role="group" aria-label="Explore views" hidden>
         <button id="exploration-region-map-button" class="btn-filtre-work" type="button" onclick="ouvrirCarteRegionExploration()">Region map</button>
-        <button id="exploration-world-map-button" class="btn-filtre-work" type="button" aria-describedby="exploration-world-map-status" onclick="ouvrirWorldMap()" disabled>World Map</button>
+        <button id="exploration-world-map-button" class="btn-filtre-work" type="button" onclick="ouvrirWorldMap()">World Map</button>
         <button id="exploration-activities-button" class="btn-filtre-work" type="button" onclick="ouvrirActivitesExploration()">Activities</button>
       </div>
       <button id="exploration-context-back" class="btn-unaffect-all" type="button" onclick="retourContexteActivitesExploration()" hidden>Back</button>
-      <span id="exploration-world-map-status" class="text-secondary" hidden></span>
     </nav>
     <section id="exploration-activities" class="panneau" aria-labelledby="exploration-activities-title" hidden>
       <h2 id="exploration-activities-title" class="exploration-view-title">Activities</h2>
@@ -1046,7 +1047,7 @@
         <button type="button" onclick="ouvrirRencontreBramble()">Talk to Bramble</button>
       </section>
       <section id="combat-training" class="explo-card" aria-label="Beginner dummy exercise" hidden></section>
-      <section id="hollow-tree-combat" class="explo-card" aria-label="Hollow Tree encounter" hidden></section>
+      <section id="combat-encounters" class="explo-card" aria-label="Encounter" hidden></section>
       <div id="exploration-mobile-mission-tabs" class="exploration-mobile-mission-tabs" role="tablist" aria-label="Zone mission types">
         <button id="exploration-mobile-campaigns-tab" type="button" role="tab" aria-controls="section-campaigns" onclick="selectionnerTypeMissionExplorationMobile('campaigns')">
           Campaigns <span id="exploration-mobile-campaigns-count">0</span>
@@ -1618,26 +1619,26 @@
     </div>
   </div>
 
-  <!-- HOLLOW TREE COMBAT VIEW -->
-  <div id="hollow-tree-dialog" class="explo-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="hollow-tree-title" style="display:none">
-    <div class="explo-modal-overlay" aria-hidden="true" onclick="fermerVueAffrontementArbre()"></div>
+  <!-- COMBAT ENCOUNTER VIEW (any catalogue encounter) -->
+  <div id="combat-dialog" class="explo-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="combat-title" style="display:none">
+    <div class="explo-modal-overlay" aria-hidden="true" onclick="fermerVueRencontreCombat()"></div>
     <div class="explo-modal-panneau encounter-panel" role="document" tabindex="-1">
       <div class="explo-modal-header">
-        <h3 class="explo-modal-titre" id="hollow-tree-title">Hollow Tree encounter</h3>
-        <button type="button" id="hollow-tree-close" class="explo-modal-close" aria-label="Close combat view" onclick="fermerVueAffrontementArbre()"><img src="img/interface/Red Cross_Final.png?v=0.0029" alt=""></button>
+        <h3 class="explo-modal-titre" id="combat-title">Encounter</h3>
+        <button type="button" id="combat-close" class="explo-modal-close" aria-label="Close combat view" onclick="fermerVueRencontreCombat()"><img src="img/interface/Red Cross_Final.png?v=0.0029" alt=""></button>
       </div>
-      <p id="hollow-tree-status" role="status" hidden></p>
+      <p id="combat-status" role="status" hidden></p>
       <div class="encounter-body">
-        <div id="hollow-tree-arena" class="encounter-arena"></div>
-        <aside id="hollow-tree-defeat-advice" class="hollow-tree-defeat-advice" aria-labelledby="hollow-tree-advice-speaker" hidden>
-          <img id="hollow-tree-bernardo" alt="" width="64" height="64">
-          <div><strong id="hollow-tree-advice-speaker">Bernardo</strong><p id="hollow-tree-advice-copy"></p></div>
+        <div id="combat-arena" class="encounter-arena"></div>
+        <aside id="combat-defeat-advice" class="combat-defeat-advice" aria-labelledby="combat-advice-speaker" hidden>
+          <img id="combat-bernardo" alt="" width="64" height="64">
+          <div><strong id="combat-advice-speaker">Bernardo</strong><p id="combat-advice-copy"></p></div>
         </aside>
-        <p id="hollow-tree-rewards" class="explo-description" hidden></p>
+        <p id="combat-rewards" class="explo-description" hidden></p>
       </div>
       <div class="encounter-actions">
-        <button type="button" id="hollow-tree-retreat" class="btn-unaffect-all" onclick="abandonnerAffrontementArbre()">Retreat</button>
-        <button type="button" id="hollow-tree-claim" class="btn-inv-action" onclick="validerAffrontementArbre()" hidden>Collect rewards</button>
+        <button type="button" id="combat-retreat" class="btn-unaffect-all" onclick="abandonnerRencontreCombat()">Retreat</button>
+        <button type="button" id="combat-claim" class="btn-inv-action" onclick="validerRencontreCombat()" hidden>Collect rewards</button>
       </div>
     </div>
   </div>
@@ -1668,6 +1669,7 @@
   <script src="js/data/cat-faces.generated.js?v=0.0004"></script>
   <script src="js/data/camp-gameplay.generated.js?v=0.0009"></script>
   <script src="js/core/state.js?v=0.0047"></script>
+  <script src="js/core/combat.js?v=0.0001"></script>
   <script src="js/data/content.js?v=0.0058"></script>
   <script src="js/data/perks.generated.js?v=0.0001"></script>
   <script src="js/data/changelog.js?v=0.0106"></script>

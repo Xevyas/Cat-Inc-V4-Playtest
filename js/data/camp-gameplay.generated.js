@@ -213,6 +213,16 @@
       "description": "Soft leather prepared at the Tannery. Shared material for Camp crafting.",
       "tier": 1,
       "iconPath": "img/resources/Leather.png"
+    },
+    "whiskerOfWisdom": {
+      "name": "Whisker of Wisdom",
+      "iconId": "resources-whisker-of-wisdom",
+      "family": "training",
+      "storageMode": "global-uncapped",
+      "feedable": true,
+      "description": "Everything a Cat learned before becoming a Fighter, in one shimmering whisker. Give it to another Cat to share that experience.",
+      "feedXp": 10,
+      "iconPath": "img/resources/Whisker_of_Wisdom.png"
     }
   },
   "equipment": {
@@ -668,7 +678,26 @@
         },
         "exit": {
           "cats": 13,
-          "level": 10
+          "level": 8
+        }
+      }
+    },
+    {
+      "id": "P1",
+      "name": "Forest",
+      "regionIds": [
+        "woodlandEntrance"
+      ],
+      "targetDays": 3,
+      "valueMultiplier": 10,
+      "referenceTeam": {
+        "entry": {
+          "cats": 13,
+          "level": 8
+        },
+        "exit": {
+          "cats": 14,
+          "level": 13
         }
       }
     }
@@ -990,10 +1019,10 @@
     },
     "travelers": {
       "helperPower": {
-        "common": 5,
-        "rare": 10,
-        "epic": 15,
-        "legendary": 20
+        "common": 2,
+        "rare": 4,
+        "epic": 6,
+        "legendary": 10
       },
       "guideReductionPercent": {
         "common": 5,
@@ -1036,10 +1065,10 @@
         },
         "travelers": {
           "helperPower": {
-            "common": 7,
-            "rare": 12,
-            "epic": 17,
-            "legendary": 25
+            "common": 3,
+            "rare": 5,
+            "epic": 7,
+            "legendary": 13
           },
           "guideReductionPercent": {
             "common": 7,
@@ -1087,10 +1116,10 @@
         },
         "travelers": {
           "helperPower": {
-            "common": 10,
-            "rare": 15,
-            "epic": 20,
-            "legendary": 30
+            "common": 4,
+            "rare": 6,
+            "epic": 8,
+            "legendary": 15
           },
           "guideReductionPercent": {
             "common": 10,
@@ -1138,10 +1167,10 @@
         },
         "travelers": {
           "helperPower": {
-            "common": 15,
-            "rare": 20,
-            "epic": 25,
-            "legendary": 40
+            "common": 6,
+            "rare": 8,
+            "epic": 10,
+            "legendary": 20
           },
           "guideReductionPercent": {
             "common": 15,
@@ -1567,7 +1596,7 @@
         "2": {
           "durationSeconds": 1800,
           "costs": {
-            "rockBricks": 10,
+            "rockBricks": 1,
             "basicWoodPlanks": 20
           },
           "effects": {},

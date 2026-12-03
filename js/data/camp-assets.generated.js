@@ -984,51 +984,51 @@
           }
         },
         "2": {
-          "liveRevision": 8,
+          "liveRevision": 10,
           "revisions": {
-            "8": {
+            "10": {
               "name": "Catchen",
               "tier": 2,
-              "revision": 8,
+              "revision": 10,
               "status": "live",
-              "width": 3,
+              "width": 2,
               "height": 1,
               "sprites": {
-                "down": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/down.webp",
-                "right": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/right.webp",
-                "up": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/up.webp",
-                "left": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/left.webp"
+                "down": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/down.webp",
+                "right": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/right.webp",
+                "up": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/up.webp",
+                "left": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/left.webp"
               },
               "groundingSprites": {
-                "down": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/grounding-down.webp",
-                "right": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/grounding-right.webp",
-                "up": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/grounding-up.webp",
-                "left": "img/Buildings/Camp Runtime/catchen/tier-2/revision-8/grounding-left.webp"
+                "down": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/grounding-down.webp",
+                "right": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/grounding-right.webp",
+                "up": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/grounding-up.webp",
+                "left": "img/Buildings/Camp Runtime/catchen/tier-2/revision-10/grounding-left.webp"
               },
               "groundingBounds": {
                 "down": {
                   "x": -1.0,
                   "y": -1.0,
-                  "width": 5.0,
+                  "width": 4.0,
                   "height": 3.0
                 },
                 "right": {
                   "x": -1.0,
                   "y": -1.0,
                   "width": 3.0,
-                  "height": 5.0
+                  "height": 4.0
                 },
                 "up": {
                   "x": -1.0,
                   "y": -1.0,
-                  "width": 5.0,
+                  "width": 4.0,
                   "height": 3.0
                 },
                 "left": {
                   "x": -1.0,
                   "y": -1.0,
                   "width": 3.0,
-                  "height": 5.0
+                  "height": 4.0
                 }
               },
               "access": {
@@ -1037,7 +1037,7 @@
                   {
                     "id": "access-1",
                     "side": "south",
-                    "cellPolicy": "all-cells-reachable",
+                    "cellPolicy": "any-cell-reachable",
                     "approachCells": [
                       {
                         "x": 0,
@@ -1048,14 +1048,9 @@
                         "x": 1,
                         "y": 1,
                         "side": "south"
-                      },
-                      {
-                        "x": 2,
-                        "y": 1,
-                        "side": "south"
                       }
                     ],
-                    "minimumReachableCells": 3
+                    "minimumReachableCells": 1
                   }
                 ]
               }
@@ -1225,20 +1220,52 @@
       "placeable": true,
       "tiers": {
         "1": {
-          "liveRevision": 1,
+          "liveRevision": 3,
           "revisions": {
-            "1": {
+            "3": {
               "name": "Forge",
               "tier": 1,
-              "revision": 1,
+              "revision": 3,
               "status": "live",
               "width": 2,
               "height": 2,
               "sprites": {
-                "down": "img/Buildings/Camp Runtime/forge/tier-1/revision-1/down.webp",
-                "right": "img/Buildings/Camp Runtime/forge/tier-1/revision-1/right.webp",
-                "up": "img/Buildings/Camp Runtime/forge/tier-1/revision-1/up.webp",
-                "left": "img/Buildings/Camp Runtime/forge/tier-1/revision-1/left.webp"
+                "down": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/down.webp",
+                "right": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/right.webp",
+                "up": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/up.webp",
+                "left": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/left.webp"
+              },
+              "groundingSprites": {
+                "down": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/grounding-down.webp",
+                "right": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/grounding-right.webp",
+                "up": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/grounding-up.webp",
+                "left": "img/Buildings/Camp Runtime/forge/tier-1/revision-3/grounding-left.webp"
+              },
+              "groundingBounds": {
+                "down": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "right": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "up": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "left": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                }
               },
               "access": {
                 "activationPolicy": "all-ports-reachable",
@@ -1270,20 +1297,52 @@
       "placeable": true,
       "tiers": {
         "1": {
-          "liveRevision": 1,
+          "liveRevision": 3,
           "revisions": {
-            "1": {
+            "3": {
               "name": "Foundry",
               "tier": 1,
-              "revision": 1,
+              "revision": 3,
               "status": "live",
               "width": 2,
               "height": 2,
               "sprites": {
-                "down": "img/Buildings/Camp Runtime/foundry/tier-1/revision-1/down.webp",
-                "right": "img/Buildings/Camp Runtime/foundry/tier-1/revision-1/right.webp",
-                "up": "img/Buildings/Camp Runtime/foundry/tier-1/revision-1/up.webp",
-                "left": "img/Buildings/Camp Runtime/foundry/tier-1/revision-1/left.webp"
+                "down": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/down.webp",
+                "right": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/right.webp",
+                "up": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/up.webp",
+                "left": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/left.webp"
+              },
+              "groundingSprites": {
+                "down": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/grounding-down.webp",
+                "right": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/grounding-right.webp",
+                "up": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/grounding-up.webp",
+                "left": "img/Buildings/Camp Runtime/foundry/tier-1/revision-3/grounding-left.webp"
+              },
+              "groundingBounds": {
+                "down": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "right": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "up": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "left": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                }
               },
               "access": {
                 "activationPolicy": "all-ports-reachable",
@@ -1847,50 +1906,50 @@
           }
         },
         "2": {
-          "liveRevision": 8,
+          "liveRevision": 10,
           "revisions": {
-            "8": {
+            "10": {
               "name": "Job Center",
               "tier": 2,
-              "revision": 8,
+              "revision": 10,
               "status": "live",
               "width": 2,
-              "height": 3,
+              "height": 2,
               "sprites": {
-                "down": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/down.webp",
-                "right": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/right.webp",
-                "up": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/up.webp",
-                "left": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/left.webp"
+                "down": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/down.webp",
+                "right": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/right.webp",
+                "up": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/up.webp",
+                "left": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/left.webp"
               },
               "groundingSprites": {
-                "down": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/grounding-down.webp",
-                "right": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/grounding-right.webp",
-                "up": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/grounding-up.webp",
-                "left": "img/Buildings/Camp Runtime/job-center/tier-2/revision-8/grounding-left.webp"
+                "down": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/grounding-down.webp",
+                "right": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/grounding-right.webp",
+                "up": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/grounding-up.webp",
+                "left": "img/Buildings/Camp Runtime/job-center/tier-2/revision-10/grounding-left.webp"
               },
               "groundingBounds": {
                 "down": {
                   "x": -1.0,
                   "y": -1.0,
                   "width": 4.0,
-                  "height": 5.0
+                  "height": 4.0
                 },
                 "right": {
                   "x": -1.0,
                   "y": -1.0,
-                  "width": 5.0,
+                  "width": 4.0,
                   "height": 4.0
                 },
                 "up": {
                   "x": -1.0,
                   "y": -1.0,
                   "width": 4.0,
-                  "height": 5.0
+                  "height": 4.0
                 },
                 "left": {
                   "x": -1.0,
                   "y": -1.0,
-                  "width": 5.0,
+                  "width": 4.0,
                   "height": 4.0
                 }
               },
@@ -1904,27 +1963,27 @@
                     "auto": "right",
                     "left": {
                       "x": 0.6011,
-                      "y": 0.0,
+                      "y": 0.0803,
                       "rotation": -85.0,
                       "quad": [
                         {
-                          "x": 0.545356,
-                          "y": -0.09715
+                          "x": 0.516849,
+                          "y": 0.106731
                         },
                         {
-                          "x": 0.64912,
-                          "y": -0.032712
+                          "x": 0.673513,
+                          "y": 0.171398
                         },
                         {
-                          "x": 0.655335,
-                          "y": -0.149137
+                          "x": 0.682125,
+                          "y": 0.054806
                         },
                         {
-                          "x": 0.55353,
-                          "y": -0.213268
+                          "x": 0.529884,
+                          "y": -0.009397
                         }
                       ],
-                      "visible": false
+                      "visible": true
                     },
                     "right": {
                       "x": 0.62,
@@ -1932,20 +1991,20 @@
                       "rotation": 85.0,
                       "quad": [
                         {
-                          "x": 0.668879,
-                          "y": 0.426808
+                          "x": 0.692864,
+                          "y": 0.427285
                         },
                         {
-                          "x": 0.558524,
-                          "y": 0.386423
+                          "x": 0.527833,
+                          "y": 0.386504
                         },
                         {
-                          "x": 0.569629,
-                          "y": 0.534816
+                          "x": 0.54377,
+                          "y": 0.53515
                         },
                         {
-                          "x": 0.681894,
-                          "y": 0.574213
+                          "x": 0.713109,
+                          "y": 0.574451
                         }
                       ],
                       "visible": true
@@ -1954,49 +2013,49 @@
                   "right": {
                     "auto": "right",
                     "left": {
-                      "x": 0.2299,
-                      "y": 0.0517,
+                      "x": 0.2314,
+                      "y": 0.1959,
                       "rotation": -85.0,
                       "quad": [
                         {
-                          "x": 0.280626,
-                          "y": 0.0855
+                          "x": 0.308088,
+                          "y": 0.229896
                         },
                         {
-                          "x": 0.296403,
-                          "y": 0.024101
+                          "x": 0.330606,
+                          "y": 0.168529
                         },
                         {
-                          "x": 0.180648,
-                          "y": 0.018878
+                          "x": 0.157807,
+                          "y": 0.163381
                         },
                         {
-                          "x": 0.161888,
-                          "y": 0.08
+                          "x": 0.128558,
+                          "y": 0.224334
                         }
                       ],
                       "visible": true
                     },
                     "right": {
-                      "x": 0.7655,
-                      "y": 0.0462,
+                      "x": 0.7641,
+                      "y": 0.1923,
                       "rotation": 85.0,
                       "quad": [
                         {
-                          "x": 0.699187,
-                          "y": 0.018664
+                          "x": 0.665028,
+                          "y": 0.164944
                         },
                         {
-                          "x": 0.714836,
-                          "y": 0.079871
+                          "x": 0.687354,
+                          "y": 0.226118
                         },
                         {
-                          "x": 0.833488,
-                          "y": 0.074388
+                          "x": 0.866748,
+                          "y": 0.220573
                         },
                         {
-                          "x": 0.814861,
-                          "y": 0.013457
+                          "x": 0.8377,
+                          "y": 0.159813
                         }
                       ],
                       "visible": true
@@ -2010,95 +2069,95 @@
                       "rotation": -85.0,
                       "quad": [
                         {
-                          "x": 0.451443,
-                          "y": 0.386421
+                          "x": 0.48212,
+                          "y": 0.3865
                         },
                         {
-                          "x": 0.340972,
-                          "y": 0.426807
+                          "x": 0.316912,
+                          "y": 0.427283
                         },
                         {
-                          "x": 0.328139,
-                          "y": 0.574214
+                          "x": 0.296938,
+                          "y": 0.574455
                         },
                         {
-                          "x": 0.440525,
-                          "y": 0.534816
+                          "x": 0.466465,
+                          "y": 0.535153
                         }
                       ],
                       "visible": true
                     },
                     "right": {
                       "x": 0.3896,
-                      "y": 0.0,
+                      "y": 0.0862,
                       "rotation": 85.0,
                       "quad": [
                         {
-                          "x": 0.341436,
-                          "y": -0.023697
+                          "x": 0.316983,
+                          "y": 0.177476
                         },
                         {
-                          "x": 0.445262,
-                          "y": -0.088149
+                          "x": 0.473737,
+                          "y": 0.112796
                         },
                         {
-                          "x": 0.437251,
-                          "y": -0.204581
+                          "x": 0.460946,
+                          "y": -0.003643
                         },
                         {
-                          "x": 0.335386,
-                          "y": -0.140434
+                          "x": 0.308619,
+                          "y": 0.060574
                         }
                       ],
-                      "visible": false
+                      "visible": true
                     }
                   },
                   "left": {
                     "auto": "left",
                     "left": {
-                      "x": 0.779,
-                      "y": 0.283,
+                      "x": 0.7775,
+                      "y": 0.35,
                       "rotation": -85.0,
                       "quad": [
                         {
-                          "x": 0.722571,
-                          "y": 0.188029
+                          "x": 0.692942,
+                          "y": 0.255098
                         },
                         {
-                          "x": 0.7135,
-                          "y": 0.363271
+                          "x": 0.67897,
+                          "y": 0.430482
                         },
                         {
-                          "x": 0.835846,
-                          "y": 0.378724
+                          "x": 0.863085,
+                          "y": 0.446008
                         },
                         {
-                          "x": 0.844041,
-                          "y": 0.20326
+                          "x": 0.875082,
+                          "y": 0.27029
                         }
                       ],
                       "visible": true
                     },
                     "right": {
-                      "x": 0.2249,
-                      "y": 0.2989,
+                      "x": 0.2263,
+                      "y": 0.3606,
                       "rotation": 85.0,
                       "quad": [
                         {
-                          "x": 0.290501,
-                          "y": 0.379355
+                          "x": 0.325124,
+                          "y": 0.441279
                         },
                         {
-                          "x": 0.281381,
-                          "y": 0.203617
+                          "x": 0.311077,
+                          "y": 0.265403
                         },
                         {
-                          "x": 0.15965,
-                          "y": 0.218891
+                          "x": 0.128551,
+                          "y": 0.280638
                         },
                         {
-                          "x": 0.16789,
-                          "y": 0.394852
+                          "x": 0.140614,
+                          "y": 0.45685
                         }
                       ],
                       "visible": true
@@ -2117,18 +2176,18 @@
                 "activationPolicy": "all-ports-reachable",
                 "ports": [
                   {
-                    "id": "access-1",
+                    "id": "main-access",
                     "side": "south",
                     "cellPolicy": "all-cells-reachable",
                     "approachCells": [
                       {
                         "x": 0,
-                        "y": 3,
+                        "y": 2,
                         "side": "south"
                       },
                       {
                         "x": 1,
-                        "y": 3,
+                        "y": 2,
                         "side": "south"
                       }
                     ],
@@ -3748,20 +3807,52 @@
       "placeable": true,
       "tiers": {
         "1": {
-          "liveRevision": 1,
+          "liveRevision": 3,
           "revisions": {
-            "1": {
+            "3": {
               "name": "Tannery",
               "tier": 1,
-              "revision": 1,
+              "revision": 3,
               "status": "live",
               "width": 2,
               "height": 2,
               "sprites": {
-                "down": "img/Buildings/Camp Runtime/tannery/tier-1/revision-1/down.webp",
-                "right": "img/Buildings/Camp Runtime/tannery/tier-1/revision-1/right.webp",
-                "up": "img/Buildings/Camp Runtime/tannery/tier-1/revision-1/up.webp",
-                "left": "img/Buildings/Camp Runtime/tannery/tier-1/revision-1/left.webp"
+                "down": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/down.webp",
+                "right": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/right.webp",
+                "up": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/up.webp",
+                "left": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/left.webp"
+              },
+              "groundingSprites": {
+                "down": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/grounding-down.webp",
+                "right": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/grounding-right.webp",
+                "up": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/grounding-up.webp",
+                "left": "img/Buildings/Camp Runtime/tannery/tier-1/revision-3/grounding-left.webp"
+              },
+              "groundingBounds": {
+                "down": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "right": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "up": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                },
+                "left": {
+                  "x": -1.0,
+                  "y": -1.0,
+                  "width": 4.0,
+                  "height": 4.0
+                }
               },
               "access": {
                 "activationPolicy": "all-ports-reachable",

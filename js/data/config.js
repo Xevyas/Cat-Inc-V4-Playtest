@@ -8,25 +8,34 @@ const CONFIG = {
   combatTraining: {
     xpPerSecond: 1,
     xpPerLevel: 300, // XP to leave level n = 300 * n (initial calibration).
-    beginnerMaxLevel: 5
+    beginnerMaxLevel: 5 // Cleared encounters may raise it (`trainingMaxLevel`).
   },
-  hollowTreeCombat: {
-    zoneId: "woodlandEntrance.hollowTree",
-    rewardId: "hollowTreeLessons",
-    advancedMaxLevel: 10,
-    fighter: { baseHp: 20, hpPerLevel: 5, baseAttack: 2, defense: 0, attackSeconds: 2 },
-    enemy: { name: "Woodland Rat", hp: 50, attack: 7, defense: 4, attackSeconds: 2.5,
-      iconId: "other-woodland-rat", portraitPath: "img/Icons/woodland-rat.png" }
-  },
-  cathouse: {
-    coutBase:            5,
-    croissance:          3,
-    reductionParSeconde: 1
-  },
-  realCathouse: {
-    coutBase:            5,
-    croissance:          3,
-    reductionParSeconde: 5
+  // Generic combat (#371): Fighter base stats, enemies and the encounter
+  // catalogue. A new combat is one more `encounters` entry. Damage is
+  // max(1, round(A × A / (A + Armour))), A being Attack × skill power.
+  combat: {
+    fighter: { baseHp: 20, hpPerLevel: 5, baseAttack: 2, armor: 0, attackSeconds: 2 },
+    // Convalescence (#401): after an encounter a Fighter rests for the share
+    // of `fullSeconds` matching the HP lost (a defeat costs all of it),
+    // divided by the house's Resident Level Bonus (1 without one).
+    convalescence: { fullSeconds: 3600 },
+    enemies: {
+      woodlandRat: { name: "Woodland Rat", hp: 40, attack: 7, armor: 13, attackSeconds: 2.5,
+        iconId: "other-woodland-rat", portraitPath: "img/Icons/woodland-rat.png" }
+    },
+    encounters: {
+      hollowTree: {
+        name: "Hollow Tree encounter",
+        zoneId: "woodlandEntrance.hollowTree",
+        enemies: [{ enemyId: "woodlandRat", line: "front" }],
+        rewardId: "hollowTreeLessons",
+        clearedLog: "Hollow Tree cleared: Reinforced Daggers recipe, dummy exercise to Combat Lv 10.",
+        recommendedLevel: 5,
+        recommendedEquipment: ["pairedDaggers", "leatherProtection"],
+        trainingMaxLevel: 10,
+        defeatAdviceId: "hollowTreeDefeat"
+      }
+    }
   },
   stoneCathouse: {
     coutBasePlanks: 5,
@@ -39,39 +48,6 @@ const CONFIG = {
     coutBaseBricks: 5,
     croissance:     1.7,
     speedBonus:     0.40
-  },
-  woodcatting:      { secondesParUnite: 60 },
-  basicWoodcatting: { secondesParUnite: 300 },
-  grasscatting:     { secondesParUnite: 120 },
-  pebblegathering: { deblocageA: 6,  secondesParUnite: 180 },
-  rockgathering:   { secondesParUnite: 900 },
-  rockFactory: {
-    secondesParBrique: 4500,
-    secondesParRock:   1200
-  },
-  sawmill: {
-    deblocageA:           5,
-    secondesParPlanche:   300,
-    secondesParCardboard: 30
-  },
-  basicSawmill: {
-    secondesParPlanche:   1500,
-    secondesParBasicWood: 300
-  },
-  brickfactory: {
-    deblocageA:        6,
-    secondesParBrique: 900,
-    secondesParPebble: 90
-  },
-  catchen: {
-    deblocageA:        5,
-    secondesParSalad:  600,
-    secondesParCatnip: 60
-  },
-  fishcatting:     { secondesParUnite: 600 },
-  grilledAnchovy: {
-    secondesParRecette: 3000,
-    secondesParAnchovy: 600
   },
   scoutings: CatInc.data.exploration.scoutings,
   campaigns: CatInc.data.exploration.campaigns

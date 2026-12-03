@@ -1590,11 +1590,50 @@
     Object.freeze({ label: "Other", changes: Object.freeze([]) })
   ]);
 
+  const release0108Categories = Object.freeze([
+    Object.freeze({
+      label: "New Features",
+      changes: Object.freeze([
+        "Fighters: becoming a Fighter is now permanent. A Fighter only fights, has a single combat level, and all their XP becomes Whisker of Wisdom to give to your other Cats.",
+        "After a lost fight, a Fighter recovers in their House (faster in a better House); after a win, they only recover the health they lost.",
+        "A new repeatable Scouting, Hunt in the berry grove, brings Small prey from the Woodland Entrance."
+      ])
+    }),
+    Object.freeze({
+      label: "Balancing",
+      changes: Object.freeze([
+        "Neighbourhood mission difficulties were recalibrated for the new XP and success curves.",
+        "Exploration missions now usually need several tries unless your Explorator is well trained; missions with big rewards are deliberately harder.",
+        "The first trash, neighbour trash and basement Scoutings take longer, so Work stays worthwhile; Naya Inn helpers were rebalanced.",
+        "Woodland Entrance missions were recalibrated for the forest stage.",
+        "The Job Center Tier 2 upgrade now costs 1 Rock Brick instead of 10.",
+        "Buildings no longer grow when they move up a Tier: the Job Center and the Catchen keep their Tier 1 size, with new Tier 2 artwork."
+      ])
+    }),
+    Object.freeze({
+      label: "Quality of Life",
+      changes: Object.freeze([
+        "The World Map and Activities views stay hidden until you unlock them with the Compass.",
+        "A Camp building that no longer fits its place is never removed: it keeps everything and you are asked to move it."
+      ])
+    }),
+    Object.freeze({
+      label: "Bug Fixes",
+      changes: Object.freeze([
+        "Reloading no longer hides the manager slots once the Job Center is built.",
+        "Cats now get a House even if you do not open the Camp.",
+        "A Bird waiting on the Camp is still there after a reload.",
+        "A campaign always gives its item reward."
+      ])
+    }),
+    Object.freeze({ label: "Other", changes: Object.freeze([]) })
+  ]);
+
   // Local changes made after the latest published release live here.
   // On publication, promote this entry to `releases`, assign its version/date,
   // then replace these categories with a fresh empty pending release.
   const pendingRelease = Object.freeze({
-    baseVersion: "0.0107",
+    baseVersion: "0.0108",
     categories: Object.freeze([
       Object.freeze({ label: "New Features", changes: Object.freeze([]) }),
       Object.freeze({ label: "Balancing", changes: Object.freeze([]) }),
@@ -1607,6 +1646,11 @@
   // Keep the newest release first. The game uses the first entry for the
   // one-time launch panel and renders the complete array in Settings.
   const releases = [
+    Object.freeze({
+      version: "0.0108",
+      date: "2026-12-03",
+      categories: release0108Categories
+    }),
     Object.freeze({
       version: "0.0107",
       date: "2026-11-19",

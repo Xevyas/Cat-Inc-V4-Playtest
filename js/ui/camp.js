@@ -813,18 +813,28 @@
       asset: "img/Maps/Camp%20Runtime/Paths/Basic%20Trail_Camp_TopDown_Watercolor_Game_v1.png?v=0.0001"
     })
   };
-  // New constructed workshops use only their canonical Live Studio visuals.
+  // Every constructible catalogue house, building or decoration with a Live
+  // Studio visual is registered from its definition; the hand entries above
+  // only carry what the catalogue does not (access fallbacks, colours, stickers).
+  const CATALOG_CATEGORY_TO_ITEM_CATEGORY = Object.freeze({
+    house: "house",
+    building: "building",
+    "production-building": "building",
+    decoration: "decoration"
+  });
   Object.entries(GAMEPLAY_MANIFEST.definitions || {}).forEach(function(entry) {
     const typeId = entry[0], definition = entry[1];
-    if (BASE_ITEM_TYPES[typeId] || definition.category !== "production-building"
+    const category = CATALOG_CATEGORY_TO_ITEM_CATEGORY[definition.category];
+    if (BASE_ITEM_TYPES[typeId] || !category
         || !definition.build || definition.build.entryMode !== "build") return;
-    if (!Object.values(RUNTIME_MANIFEST.assets || {}).some(function(asset) {
-      return asset.assetId === definition.assetId;
-    })) return;
+    const runtimeId = Object.keys(RUNTIME_MANIFEST.assets || {}).find(function(candidateId) {
+      return RUNTIME_MANIFEST.assets[candidateId].assetId === definition.assetId;
+    });
+    if (!runtimeId || !runtimeRevision(runtimeId, 1)) return;
     BASE_ITEM_TYPES[typeId] = gameplayRuntimeItem(typeId, {
       id: typeId, label: definition.name,
       width: definition.footprint.width, height: definition.footprint.height,
-      category: "building", rotatable: true, blocksMovement: true, access: []
+      category: category, rotatable: true, blocksMovement: true, access: []
     });
   });
   const LEGACY_TYPE_ALIASES = Object.freeze({
@@ -1290,8 +1300,73 @@
     };
   }
 
+  // Placement checks normalise the same terrain for every tested cell
+  // (ticket #380). The last results are remembered by content: template
+  // terrain version, conquered zones, cleared cells and terrain overrides.
+  // The result becomes saved game state, so every caller gets its own copy.
+  // An input that is not plain string data is computed without the memo.
+  const TERRAIN_MEMO_SIZE = 8;
+  const terrainMemo = new Map();
+
+  function cleMemoTerrain(source) {
+    let simple = true;
+    const chaines = function(liste) {
+      if (!Array.isArray(liste)) return null;
+      const valeurs = [];
+      liste.forEach(function(valeur) {
+        if (typeof valeur === "string") valeurs.push(valeur);
+        else simple = false;
+      });
+      return valeurs;
+    };
+    const overrides = Array.isArray(source.terrainTypeOverrides) ? [] : null;
+    if (overrides) {
+      source.terrainTypeOverrides.forEach(function(override) {
+        if (!override || typeof override !== "object") return;
+        if (Object.getPrototypeOf(override) !== Object.prototype
+            || typeof override.cell !== "string" || typeof override.terrainTypeId !== "string") {
+          simple = false;
+          return;
+        }
+        overrides.push(override.cell, override.terrainTypeId);
+      });
+    }
+    const cle = JSON.stringify([
+      ACTIVE_CAMP_TEMPLATE.terrainVersion,
+      chaines(source.claimedZoneIds),
+      chaines(source.clearedCells),
+      overrides
+    ]);
+    return simple ? cle : null;
+  }
+
+  function copierTerrainNormalise(terrain) {
+    return {
+      version: terrain.version,
+      claimedZoneIds: terrain.claimedZoneIds.slice(),
+      clearedCells: terrain.clearedCells.slice(),
+      terrainTypeOverrides: terrain.terrainTypeOverrides.map(function(override) {
+        return {cell: override.cell, terrainTypeId: override.terrainTypeId};
+      })
+    };
+  }
+
   function normaliserTerrain(value) {
     const source = value && typeof value === "object" ? value : {};
+    const cle = cleMemoTerrain(source);
+    if (cle === null) return calculerTerrainNormalise(source);
+    let resultat = terrainMemo.get(cle);
+    if (resultat) {
+      terrainMemo.delete(cle);
+    } else {
+      resultat = calculerTerrainNormalise(source);
+      if (terrainMemo.size >= TERRAIN_MEMO_SIZE) terrainMemo.delete(terrainMemo.keys().next().value);
+    }
+    terrainMemo.set(cle, resultat);
+    return copierTerrainNormalise(resultat);
+  }
+
+  function calculerTerrainNormalise(source) {
     const zonesConquises = new Set([INITIAL_ZONE_ID]);
     if (Array.isArray(source.claimedZoneIds)) {
       source.claimedZoneIds.forEach(function(zoneId) {
@@ -1652,7 +1727,13 @@
     return null;
   }
 
-  function normaliserLayout(value, terrain) {
+  // Ticket #396: a persisted item is never dropped for a placement reason. An
+  // item whose footprint no longer fits (overlap, boundary, terrain) keeps its
+  // position, rotation and state; diagnostiquerPlacementsLayout derives it so
+  // the player is told and moves it. Only entries that cannot be represented
+  // at all (not an object, unknown type, duplicate uid, no grid coordinate)
+  // are discarded here.
+  function normaliserLayout(value) {
     if (!Array.isArray(value)) return [];
     const layout = [];
     value.forEach(function(item, index) {
@@ -1665,10 +1746,10 @@
       if (layout.some(function(existing) { return existing.uid === uid; })) return;
       const x = entier(item.x);
       const y = entier(item.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       const type = ITEM_TYPES[typeId];
       const rotation = type.rotatable ? normaliserRotation(item.rotation) : 0;
       const tier = Number.isInteger(item.tier) && item.tier > 0 ? item.tier : 1;
-      if (!testerPlacement(layout, typeId, x, y, null, rotation, terrain, tier).valide) return;
       const normalise = {
         uid: uid,
         type: typeId,
@@ -1699,6 +1780,22 @@
       layout.push(normalise);
     });
     return layout;
+  }
+
+  // Derived, never persisted: the items whose current place fails the same
+  // placement rule as a player move (every other item keeps its cells).
+  function diagnostiquerPlacementsLayout(layout, terrain) {
+    const elements = Array.isArray(layout) ? layout : [];
+    return Object.freeze(elements.map(function(item) {
+      if (!item || !ITEM_TYPES[item.type]) return null;
+      const resultat = testerPlacement(
+        elements, item.type, item.x, item.y, item.uid,
+        item.rotation, terrain, item.tier || 1
+      );
+      return resultat.valide ? null : Object.freeze({
+        uid: item.uid, type: item.type, raison: resultat.raison
+      });
+    }).filter(Boolean));
   }
 
   function directionAccesItem(cellule, item) {
@@ -2309,6 +2406,7 @@
     testerPlacement: testerPlacement,
     trouverPlacementFonctionnel: trouverPlacementFonctionnel,
     normaliserLayout: normaliserLayout,
+    diagnostiquerPlacementsLayout: diagnostiquerPlacementsLayout,
     evaluerConnexionsLayout: evaluerConnexionsLayout,
     accesExterieurDisponible: accesExterieurDisponible,
     raccordsRouteItem: raccordsRouteItem,

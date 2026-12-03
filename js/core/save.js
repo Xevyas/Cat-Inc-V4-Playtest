@@ -327,7 +327,7 @@ function validerStructureSauvegarde(d) {
   const champsTableaux = [
     "cathouses", "kittiesData", "exploEnCours", "campaignsCompletees", "itemsAcquis", "itemsAppris", "itemsEtudies",
     "zonesExplorees", "objectifsComplis", "logs", "storiesVues", "storySeenOrder", "ongletsVisites", "resourceBarHidden", "explorationNouveautesNonVues", "scoutingsNouveauxNonVus",
-    "batimentsCampRepares"
+    "batimentsCampRepares", "portesZonesOuvertes"
   ];
 
   for (const cle of champsTableaux) {
@@ -502,7 +502,7 @@ function validerStructureSauvegarde(d) {
     return "Invalid cathouse history.";
   }
 
-  const champsTableauxDeChaines = ["campaignsCompletees", "itemsAcquis", "itemsAppris", "itemsEtudies", "zonesExplorees", "objectifsComplis", "storiesVues", "storySeenOrder", "ongletsVisites", "resourceBarHidden", "explorationNouveautesNonVues", "scoutingsNouveauxNonVus"];
+  const champsTableauxDeChaines = ["campaignsCompletees", "itemsAcquis", "itemsAppris", "itemsEtudies", "zonesExplorees", "portesZonesOuvertes", "objectifsComplis", "storiesVues", "storySeenOrder", "ongletsVisites", "resourceBarHidden", "explorationNouveautesNonVues", "scoutingsNouveauxNonVus"];
   for (const cle of champsTableauxDeChaines) {
     if (d[cle] && !d[cle].every(function(valeur) { return typeof valeur === "string"; })) {
       return "Invalid entries in field: " + cle + ".";
@@ -880,7 +880,12 @@ function validerStructureSauvegarde(d) {
       if (k.combatProgress !== undefined && (!estObjetSauvegarde(k.combatProgress)
           || !Number.isSafeInteger(k.combatProgress.level) || k.combatProgress.level < 1
           || typeof k.combatProgress.xp !== "number" || !Number.isFinite(k.combatProgress.xp)
-          || k.combatProgress.xp < 0)) return false;
+          || k.combatProgress.xp < 0
+          // Remaining convalescence in simulated seconds (#401). Bounds only:
+          // retuning the full rest never invalidates a save.
+          || (k.combatProgress.rest !== undefined && (typeof k.combatProgress.rest !== "number"
+            || !Number.isFinite(k.combatProgress.rest) || k.combatProgress.rest <= 0
+            || k.combatProgress.rest > 7 * 86400)))) return false;
       return ["niveau", "xp", "tier", "managerMult", "jobNiveau", "engineerRank"].every(function(cle) {
         return k[cle] === undefined || (typeof k[cle] === "number" && Number.isFinite(k[cle]) && k[cle] >= 0);
       });
@@ -960,7 +965,9 @@ function validerStructureSauvegarde(d) {
       && Array.isArray(d.exploZoneEnCours.kittyIndices)
       && d.exploZoneEnCours.kittyIndices.every(function(kittyIndex) { return indexKittyValide(kittyIndex, false); })
       && typeof d.exploZoneEnCours.startTs === "number" && Number.isFinite(d.exploZoneEnCours.startTs)
-      && typeof d.exploZoneEnCours.duree === "number" && Number.isFinite(d.exploZoneEnCours.duree) && d.exploZoneEnCours.duree >= 0;
+      && typeof d.exploZoneEnCours.duree === "number" && Number.isFinite(d.exploZoneEnCours.duree) && d.exploZoneEnCours.duree >= 0
+      // Ticket #24: an entry-gate run is the same timed zone run, tagged by its gate type.
+      && (d.exploZoneEnCours.porte === undefined || d.exploZoneEnCours.porte === "clearJunk");
     if (!zoneValide) return "Invalid zone exploration data.";
   }
 
@@ -1054,24 +1061,40 @@ function validerStructureSauvegarde(d) {
     }
   }
 
-  if (d.hollowTreeEncounter != null && (!CatInc.combat || !CatInc.combat.validate(d.hollowTreeEncounter, d.kittiesData))) {
-    return "Invalid Hollow Tree encounter data.";
-  }
-  if (d.hollowTreeEncounter && CatInc.combat.result(d.hollowTreeEncounter).outcome === "running") {
-    const otherActions = [d.combatTraining, d.learningEnCours, d.perkLearningEnCours, d.formationEnCours,
-      d.formationIngenieurEnCours, d.exploZoneEnCours].concat(d.exploEnCours || [],
-      Object.values(d.scoutingsEnCours || {}), Object.values(d.workRecipeSlots || {}).flat(),
-      Object.values(d.managers || {}).map(function(ki) { return {kittyIndex:ki}; }),
-      Object.values(d.camp && d.camp.constructions || {}), Object.values(d.camp && d.camp.upgrades || {}),
-      Object.values(d.camp && d.camp.repairs || {}), Object.values(d.camp && d.camp.demolitions || {}),
-      Object.values(d.camp && d.camp.houseConstructions || {}),
-      Object.values(d.constructionsMaisonsCamp || {}), Object.values(d.reparationsCamp || {}));
-    if (d.hollowTreeEncounter.fighters.some(function(f) {
-      return !indexKittyValide(f.kittyIndex, false) || d.kittiesData[f.kittyIndex].metier !== f.jobId
-        || otherActions.some(function(a) {
-          return a && (a.kittyIndex === f.kittyIndex || (Array.isArray(a.kittyIndices) && a.kittyIndices.includes(f.kittyIndex)));
+  // Saves from before #371 are converted by `analyserSauvegardeBrute`; a legacy
+  // attempt still present here was malformed or collided.
+  if (d.hollowTreeEncounter != null) return "Invalid Hollow Tree encounter data.";
+  if (d.combatEncounters !== undefined) {
+    if (!estObjetSauvegarde(d.combatEncounters)
+        || Object.keys(d.combatEncounters).some(function(id) {
+          return !CatInc.combat || !CatInc.combat.encounter(id) || d.combatEncounters[id] === null
+            || !CatInc.combat.validate(d.combatEncounters[id], d.kittiesData, id);
+        })) {
+      return "Invalid combat encounter data.";
+    }
+    const runningIds = CatInc.combat ? CatInc.combat.running(d) : [];
+    if (runningIds.length) {
+      const otherActions = [d.combatTraining, d.learningEnCours, d.perkLearningEnCours, d.formationEnCours,
+        d.formationIngenieurEnCours, d.exploZoneEnCours].concat(d.exploEnCours || [],
+        Object.values(d.scoutingsEnCours || {}), Object.values(d.workRecipeSlots || {}).flat(),
+        Object.values(d.managers || {}).map(function(ki) { return {kittyIndex:ki}; }),
+        Object.values(d.camp && d.camp.constructions || {}), Object.values(d.camp && d.camp.upgrades || {}),
+        Object.values(d.camp && d.camp.repairs || {}), Object.values(d.camp && d.camp.demolitions || {}),
+        Object.values(d.camp && d.camp.houseConstructions || {}),
+        Object.values(d.constructionsMaisonsCamp || {}), Object.values(d.reparationsCamp || {}));
+      const fighting = new Set();
+      const collision = runningIds.some(function(id) {
+        return d.combatEncounters[id].fighters.some(function(f) {
+          if (fighting.has(f.kittyIndex)) return true;
+          fighting.add(f.kittyIndex);
+          return !indexKittyValide(f.kittyIndex, false) || d.kittiesData[f.kittyIndex].metier !== f.jobId
+            || otherActions.some(function(a) {
+              return a && (a.kittyIndex === f.kittyIndex || (Array.isArray(a.kittyIndices) && a.kittyIndices.includes(f.kittyIndex)));
+            });
         });
-    })) return "Invalid Hollow Tree combat occupation.";
+      });
+      if (collision) return "Invalid combat occupation.";
+    }
   }
 
   if (d.formationEnCours) {
@@ -1134,6 +1157,8 @@ function analyserSauvegardeBrute(raw) {
       }
     };
   }
+  // Ticket #371: the single Hollow Tree attempt becomes a per-encounter one.
+  if (estObjetSauvegarde(data) && CatInc.combat) data = CatInc.combat.migrateLegacySave(data);
   if (estObjetSauvegarde(data)) {
     data = {
       ...data,
@@ -1226,7 +1251,7 @@ function analyserSauvegardeBrute(raw) {
     engineerRankUpgradesDebloques: etat.engineerRankUpgradesDebloques,
     equipmentStock:           etat.equipmentStock,
     combatTraining:           etat.combatTraining,
-    hollowTreeEncounter:      etat.hollowTreeEncounter,
+    combatEncounters:         etat.combatEncounters,
     formationEnCours:         etat.formationEnCours,
     formationIngenieurEnCours: etat.formationIngenieurEnCours,
     formationTermineeEnAttente: etat.formationTermineeEnAttente,
@@ -1237,6 +1262,7 @@ function analyserSauvegardeBrute(raw) {
     innDaily:              etat.innDaily,
     regionCourante:           etat.regionCourante,
     zonesExplorees:      etat.zonesExplorees,
+    portesZonesOuvertes: etat.portesZonesOuvertes,
     exploZoneEnCours:    etat.exploZoneEnCours,
     resultatsExplorationZones: etat.resultatsExplorationZones,
     resultatsCampaigns:  etat.resultatsCampaigns,
@@ -1583,7 +1609,7 @@ function analyserSauvegardeBrute(raw) {
   etat.engineerRankUpgradesDebloques = d.engineerRankUpgradesDebloques || etat.itemsAppris.includes("teamworkGuide");
   etat.equipmentStock           = Object.assign({}, d.equipmentStock || {});
   etat.combatTraining           = d.combatTraining           || null;
-  etat.hollowTreeEncounter      = d.hollowTreeEncounter      || null;
+  etat.combatEncounters         = Object.assign({}, d.combatEncounters || {});
   etat.formationEnCours         = d.formationEnCours         || null;
   etat.formationIngenieurEnCours = d.formationIngenieurEnCours || null;
   etat.dailyQuests              = d.dailyQuests || etat.dailyQuests;
@@ -1633,6 +1659,10 @@ function analyserSauvegardeBrute(raw) {
       : Object.keys(regions)[0]);
   etat.zonesExplorees      = d.zonesExplorees      || ["D1"];
   if (!etat.zonesExplorees.includes("D1")) etat.zonesExplorees.push("D1");
+  // Ticket #24: cleared entry gates (zone IDs). Older saves have none.
+  etat.portesZonesOuvertes = Array.isArray(d.portesZonesOuvertes)
+    ? d.portesZonesOuvertes.filter(function(zoneId, index, list) { return list.indexOf(zoneId) === index; })
+    : [];
   etat.exploZoneEnCours    = d.exploZoneEnCours    || null;
   if (etat.exploZoneEnCours && !zoneExplorationExiste(etat.exploZoneEnCours.zoneId)) {
     etat.exploZoneEnCours = null;
@@ -1856,7 +1886,9 @@ function analyserSauvegardeBrute(raw) {
     const hasValidatedManagerJob = etat.kittiesData.some(function(kitty) {
       return kitty && managerJobs.has(kitty.metier);
     });
-    if (!hasValidatedRegularJob) etat.managersDebloques = false;
+    // A built Job Center also proves the manager unlock (jeu.js grants it on
+    // construction), so only a ready record with no other proof retracts it.
+    if (!hasValidatedRegularJob && !etat.jobCenterConstruit) etat.managersDebloques = false;
     if (!hasValidatedManagerJob) etat.managerRoleTutorialShown = false;
     const hasValidatedExplorator = etat.kittiesData.some(function(kitty) {
       return kitty && kitty.metier === "explorator";
